@@ -2,3 +2,20 @@
 flutter/
 
 *.zip
+
+
+# 인증키 / 시크릿 파일
+*.json.json
+**/firebase-service-account*.json
+*.p8
+*.pem
+*.key
+.env
+.env.*
+!.env.example
+*.env.bak
+*.bak
+
+# 백업/로그
+backup/
+*.log
