@@ -1,0 +1,28 @@
+// 경로: android/variables.gradle
+// cap add android 후 SDK 버전을 중앙 관리하는 파일
+// Capacitor 6 / AGP 8.x 정합 조합
+
+ext {
+    // ── SDK 버전 ──────────────────────────────────────────────
+    minSdkVersion     = 24    // Android 7.0 — Capacitor 6 권장, WebSocket/WebView 안정
+    compileSdkVersion = 34    // Android 14 기준 컴파일
+    targetSdkVersion  = 34    // Google Play 정책 요구 (2024년 8월부터 API 34)
+
+    // ── AndroidX ──────────────────────────────────────────────
+    androidxActivityVersion          = '1.8.2'
+    androidxAppCompatVersion         = '1.6.1'
+    androidxCoordinatorLayoutVersion = '1.2.0'
+    androidxCoreVersion              = '1.12.0'
+    androidxFragmentVersion          = '1.6.2'
+    coreSplashScreenVersion          = '1.0.1'
+    androidxWebkitVersion            = '1.10.0'
+
+    // ── 테스트 ────────────────────────────────────────────────
+    junitVersion                     = '4.13.2'
+    androidxJunitVersion             = '1.1.5'
+    androidxEspressoCoreVersion      = '3.5.1'
+
+    // ── Capacitor / Cordova / Firebase ────────────────────────
+    cordovaAndroidVersion            = '10.1.1'
+    firebaseMessagingVersion         = '23.4.1'   // FCM 푸시 (BoM 미사용 시 수동 버전)
+}

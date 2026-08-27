@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 카메라 촬영 이미지 — 외부 저장소의 Pictures 하위만 -->
+    <external-files-path
+        name="external_pictures"
+        path="Pictures/" />
+
+    <!-- 첨부 파일 캐시 — 캐시의 images 하위만 -->
+    <cache-path
+        name="cache_images"
+        path="images/" />
+
+    <!-- 다운로드 임시 파일 -->
+    <files-path
+        name="downloads"
+        path="downloads/" />
+</paths>

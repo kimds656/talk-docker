@@ -1,0 +1,43 @@
+// 경로: android/build.gradle
+// Capacitor 6 표준 — AGP 8.2 + Gradle 8.2 + JDK 17 정합
+
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        // AGP 8.2 — Capacitor 6 / compileSdk 34 정합
+        classpath 'com.android.tools.build:gradle:8.2.1'
+
+        // Firebase 푸시용 (google-services.json 존재 시 app/build.gradle에서 적용)
+        classpath 'com.google.gms:google-services:4.4.0'
+    }
+}
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+task clean(type: Delete) {
+    delete rootProject.buildDir
+}
+
+// 모든 모듈에 Java 17 컴파일 옵션 강제
+subprojects {
+    afterEvaluate { project ->
+        if (project.hasProperty('android')) {
+            project.android {
+                compileOptions {
+                    sourceCompatibility JavaVersion.VERSION_17
+                    targetCompatibility JavaVersion.VERSION_17
+                }
+            }
+        }
+    }
+}
+
+apply from: "variables.gradle"

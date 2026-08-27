@@ -1,0 +1,83 @@
+apply plugin: 'com.android.application'
+
+android {
+    namespace "com.kfs.assettalk"
+    compileSdk rootProject.ext.compileSdkVersion
+
+    defaultConfig {
+        applicationId "com.kfs.assettalk"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+
+        // ── 버전 — 빌드 시 -PversionCode / -PversionName 으로 주입 ──
+        // 미지정 시 기본값 사용 (개발 빌드 호환)
+        versionCode  project.hasProperty('versionCode')  ? Integer.parseInt(project.versionCode)  : 1
+        versionName  project.hasProperty('versionName')  ? project.versionName                    : "1.0"
+
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+            ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+
+    buildTypes {
+        release {
+            // [Note] minifyEnabled 활성화 시 Capacitor 플러그인 호환성 회귀 테스트 필수
+            //   푸시/카메라/파일시스템 동작 확인 후 true 로 변경 권장
+            minifyEnabled false
+            shrinkResources false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+        debug {
+            // 디버그 빌드는 패키지명/버전명에 접미사 자동 부여
+            // → 한 기기에 release + debug 동시 설치 가능
+            applicationIdSuffix ".debug"
+            versionNameSuffix   "-debug"
+            // 디버그 빌드만 WebView 디버깅 허용 (프로덕션은 capacitor.config.ts 에서 false)
+            debuggable true
+        }
+    }
+
+    // Java 17 정합 (root build.gradle 에서도 강제하지만 명시적으로 선언)
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    // 빌드 출력 폴더 정리 (선택)
+    packagingOptions {
+        resources {
+            excludes += ['META-INF/DEPENDENCIES', 'META-INF/LICENSE*', 'META-INF/NOTICE*']
+        }
+    }
+}
+
+repositories {
+    flatDir {
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
+
+// google-services.json 존재 시에만 Firebase 플러그인 적용
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}

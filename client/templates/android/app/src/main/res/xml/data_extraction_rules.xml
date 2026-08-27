@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Android 12+ (API 31+) 데이터 추출 규칙
+    클라우드/D2D 백업/복원 시 민감 정보 제외
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <!-- 클라우드 백업에서 인증 토큰/사용자 데이터 제외 -->
+        <exclude domain="sharedpref" path="."/>
+        <exclude domain="database"   path="."/>
+        <exclude domain="file"       path="."/>
+    </cloud-backup>
+
+    <device-transfer>
+        <!-- 기기 간 전송 시에도 인증 정보는 제외 (재로그인 강제) -->
+        <exclude domain="sharedpref" path="."/>
+        <exclude domain="database"   path="."/>
+    </device-transfer>
+</data-extraction-rules>
