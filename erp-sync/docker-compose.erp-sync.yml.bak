@@ -1,0 +1,61 @@
+# ════════════════════════════════════════════════════════════
+#  docker-compose.erp-sync.yml
+#  기존 docker-compose.yml 과 함께 사용 (docker/ 디렉토리에서 실행):
+#  docker compose -f docker-compose.yml -f ../erp-sync/docker-compose.erp-sync.yml up -d
+# ════════════════════════════════════════════════════════════
+
+services:
+
+  erp-sync:
+    build:
+      context: .                    # erp-sync/ 디렉토리 (이 파일과 동일 위치)
+      dockerfile: Dockerfile
+    container_name: assettalk-erp-sync
+    restart: unless-stopped
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+    environment:
+      TZ: Asia/Seoul
+
+      # ── assetTalk DB (docker network 내부) ──
+      AT_HOST:     postgres
+      AT_PORT:     "5432"
+      AT_DB:       ${POSTGRES_DB:-assettalk}
+      AT_USER:     ${POSTGRES_USER:-assettalk}
+      AT_PASS:     ${POSTGRES_PASSWORD:-Admin123!}
+
+      # ── assetTalk API 서버 (ERP 오류 알림 콜백) ──
+      AT_SERVER_HOST: assettalk-server
+      AT_SERVER_PORT: "8080"
+
+      # ── ERP DB (외부 서버) ──
+      ERP_HOST:    ${ERP_HOST:-172.20.200.130}
+      ERP_PORT:    ${ERP_PORT:-5432}
+      ERP_DB:      ${ERP_DB:-kfiamdb}
+      ERP_USER:    ${ERP_USER:-aiuser}
+      ERP_PASS:    ${ERP_PASS:-ai5100}
+
+      # ── ERP 비밀번호 복호화 키 ──
+      ERP_CRYPT_KEY: ${ERP_CRYPT_KEY:-AssetErpSyncKey!}
+
+      # ── 동기화 스케줄 (cron 표현식, 기본: 매일 01:00 & 13:00) ──
+      SYNC_CRON:   ${SYNC_CRON:-0 1,13 * * *}
+
+      # ── bcrypt 라운드 (높을수록 안전하나 느림, 기본 10) ──
+      BCRYPT_ROUNDS: ${BCRYPT_ROUNDS:-10}
+
+      # ── 내부 API 인증 시크릿 (server.js 의 INTERNAL_SECRET 과 일치해야 함) ──
+      INTERNAL_SECRET: ${INTERNAL_SECRET:-assettalk_internal}
+
+      # ── Health / 수동 실행 HTTP 포트 ──
+      HEALTH_PORT: "9090"
+
+    networks:
+      - assettalk-net
+
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }

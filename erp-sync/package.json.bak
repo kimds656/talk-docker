@@ -1,0 +1,16 @@
+{
+  "name": "assettalk-erp-sync",
+  "version": "1.0.0",
+  "description": "ERP → assetTalk 사용자/테넌트 주기 동기화",
+  "main": "cron.js",
+  "scripts": {
+    "start": "node cron.js",
+    "sync-once": "node sync.js"
+  },
+  "dependencies": {
+    "bcrypt": "^5.1.1",
+    "crypto-js": "^4.2.0",
+    "node-cron": "^3.0.3",
+    "pg": "^8.12.0"
+  }
+}

@@ -1,0 +1,57 @@
+port: 7880
+bind_addresses:
+  - 0.0.0.0
+
+keys:
+  APIAYUNLASf9rPV: mRTZENsMaic60OZyEXSlFdJz0JmtMjx4PBL8myaUOPK
+
+# [NEW 2026-06-19] Egress 연동 — LiveKit ↔ Egress 는 Redis 로 통신(서버 녹취 필수).
+#   talk-livekit 가 network_mode:host 이므로 호스트 루프백 127.0.0.1:6379 로 접근.
+redis:
+  address: 127.0.0.1:6379
+
+rtc:
+  tcp_port: 7881
+  udp_port: 7882
+  # [DESIGN 2026-06-22d] "내부=직접 / 외부=coturn 릴레이" 설계.
+  #   use_external_ip:false → host 후보 = 172.20.200.140 → 내부 단말 직접 연결(hairpin 불필요).
+  use_external_ip: false
+  # 내부 인터페이스만 host 후보로 (docker bridge IP 172.17.x 누출 방지).
+  ips:
+    includes:
+      - "172.20.200.140/32"
+  # [FIX 2026-06-22e] ★ turn_servers 는 rtc 아래에 위치해야 함 (최상위 두면 파싱 에러로 LiveKit 크래시).
+  #   외부 단말용 TURN — 외부 coturn(정적 자격증명)을 클라이언트에 광고.
+  #   host=도메인 → split-horizon DNS 로 내부=172.20.200.140 / 외부=183.96.184.1 자동 분기.
+  #   protocol:udp 가 1순위(안드로이드 flutter_webrtc 가 가장 안정적). tls 는 UDP 차단망용 폴백.
+  #   username/credential 은 coturn 의 lt-cred-mech(user=assetTalk:...)과 일치해야 함.
+  turn_servers:
+    - host: talk.k-fs.co.kr
+      port: 3478
+      protocol: udp
+      username: assetTalk
+      credential: "assetTurn2026!"
+    - host: talk.k-fs.co.kr
+      port: 5349
+      protocol: tls
+      username: assetTalk
+      credential: "assetTurn2026!"
+
+# [DESIGN 2026-06-22d] ★ 내장 TURN 비활성화 — 3478/5349 를 coturn 에 양보.
+#   내장 TURN 은 클라이언트에 무조건 turns:도메인:443 만 광고(LiveKit 사양) → 443 도달 불가로 외부 실패.
+turn:
+  enabled: false
+
+room:
+  empty_timeout: 300
+  departure_timeout: 5
+  max_participants: 200
+
+webhook:
+  api_key: APIAYUNLASf9rPV
+  urls:
+    - https://talk.k-fs.co.kr:50443/talk/api/webhook/livekit 
+
+logging:
+  json: false
+  level: info

@@ -1,0 +1,21 @@
+# ════════════════════════════════════════════════════════════
+#  LiveKit Egress 설정 — 서버 녹취(참가자별 개별 녹음)
+#  위치: docker/livekit/egress.yaml
+#  (키는 livekit.yaml 의 keys: 와 동일하게 채워둠 — 별도 수정 불필요)
+# ════════════════════════════════════════════════════════════
+
+log_level: info
+
+api_key:    APIAYUNLASf9rPV
+api_secret: mRTZENsMaic60OZyEXSlFdJz0JmtMjx4PBL8myaUOPK
+
+# LiveKit 서버 WS — talk-livekit 가 network_mode:host 이므로 127.0.0.1:7880
+ws_url: ws://127.0.0.1:7880
+
+# Egress ↔ LiveKit 작업 큐 (반드시 LiveKit 과 같은 Redis)
+redis:
+  address: 127.0.0.1:6379
+
+# 로컬 파일 출력:
+#   서버의 egress 요청에 담긴 filepath(/out/...) 로 직접 기록.
+#   /out 은 compose 에서 ../server/uploads/recordings 로 마운트됨.

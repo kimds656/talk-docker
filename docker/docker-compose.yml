@@ -1,0 +1,548 @@
+# ════════════════════════════════════════════════════════════
+#  talk-docker — Docker Compose (msger 운영 서버)
+#  서버: 172.20.200.231 / talk.k-fs.co.kr
+#  수정: 2026-03-31
+# ════════════════════════════════════════════════════════════
+
+services:
+
+  # ── 1. PostgreSQL ────────────────────────────────────────
+  talk-db:
+    image: postgres:16-alpine
+    container_name: talk-db
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_DB:       ${POSTGRES_DB:-talk}
+      POSTGRES_USER:     ${POSTGRES_USER:-talkuser}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-talkuser@8282!}
+      TZ:   Asia/Seoul
+      PGTZ: Asia/Seoul
+
+    volumes:
+      - ./postgres/01_core.sql:/docker-entrypoint-initdb.d/01_core.sql:ro
+      - ./postgres/02_messaging.sql:/docker-entrypoint-initdb.d/02_messaging.sql:ro
+      - ./postgres/03_memo.sql:/docker-entrypoint-initdb.d/03_memo.sql:ro
+      - ./postgres/04_membership.sql:/docker-entrypoint-initdb.d/04_membership.sql:ro
+      - ./postgres/05_erp.sql:/docker-entrypoint-initdb.d/05_erp.sql:ro
+      - ./postgres/06_monitoring.sql:/docker-entrypoint-initdb.d/06_monitoring.sql:ro
+      - ./postgres/07_notices.sql:/docker-entrypoint-initdb.d/07_notices.sql:ro
+      - ./postgres/08_push_native.sql:/docker-entrypoint-initdb.d/08_push_native.sql:ro
+      - ./postgres/09_contact_requests.sql:/docker-entrypoint-initdb.d/09_contact_requests.sql:ro
+      - ./postgres/10_voip_tokens.sql:/docker-entrypoint-initdb.d/10_voip_tokens.sql:ro
+      - ./postgres/12_user_hidden_contacts.sql:/docker-entrypoint-initdb.d/12_user_hidden_contacts.sql:ro
+      
+      # - /data1/talk-docker/data/pgdata:/var/lib/postgresql/data
+      - /data1/talk-docker/data/pgdata/pgdata_actual:/var/lib/postgresql/data
+
+    ports:
+      - "${POSTGRES_PORT:-55433}:5432"
+
+    networks:
+      - talk-net
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-talkuser} -d ${POSTGRES_DB:-talk}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+        tag: "talk-db/{{.Name}}"
+
+
+  # ── 2. pgAdmin ───────────────────────────────────────────
+  talk-pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: talk-pgadmin
+    restart: unless-stopped
+
+    depends_on:
+      talk-db:
+        condition: service_healthy
+
+    environment:
+      PGADMIN_DEFAULT_EMAIL:    ${PGADMIN_EMAIL:-talkuser@admin.com}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-talkuser@8282!}
+      PGADMIN_CONFIG_SERVER_MODE: "False"
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
+      TZ: Asia/Seoul
+
+    volumes:
+      - talk_pgadmin:/var/lib/pgadmin
+
+    ports:
+      - "${PGADMIN_PORT:-56050}:80"
+
+    networks:
+      - talk-net
+
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:80/misc/ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+        tag: "pgadmin/{{.Name}}"
+
+
+  # ── 3. assetTalk API 서버 ────────────────────────────────
+  talk-server:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: talk-server
+    restart: unless-stopped
+
+    depends_on:
+      talk-db:
+        condition: service_healthy
+
+    # [v3 2026-05-07] talk-livekit 가 host 네트워크 모드라 talk-net DNS 로 해결 안 됨
+    #   → host-gateway 로 talk-livekit 이름 매핑 (Docker 20.10+ 의 magic value)
+    extra_hosts:
+      - "talk-livekit:host-gateway"
+
+    environment:
+      NODE_ENV:          production
+      PORT:              8080
+      JWT_SECRET:        ${JWT_SECRET:-change_in_prod}
+      MAX_FILE_SIZE:     ${MAX_FILE_SIZE:-52428800}
+      TZ:                Asia/Seoul
+      POSTGRES_HOST:     talk-db
+      POSTGRES_PORT:     5432
+      POSTGRES_DB:       ${POSTGRES_DB:-talk}
+      POSTGRES_USER:     ${POSTGRES_USER:-talkuser}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-talkuser@8282!}
+      VAPID_PUBLIC:      ${VAPID_PUBLIC:-}
+      VAPID_PRIVATE:     ${VAPID_PRIVATE:-}
+      INTERNAL_SECRET:   ${INTERNAL_SECRET:-change_in_prod}
+      LIVEKIT_HOST:      talk-livekit
+      LIVEKIT_PORT:      7880
+      ERP_SYNC_HOST:     ${ERP_SYNC_HOST:-talk-erp-sync}
+      ERP_SYNC_PORT:     ${ERP_SYNC_PORT:-9090}
+      LIVEKIT_API_KEY:   ${LIVEKIT_API_KEY:-change_in_prod}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-change_in_prod}
+      # ── ERP DB 직접 접속 (SSO 로그인 + tmp_token 검증 + PW 복호화) ──
+      # [FIX 2026-05-07] ERP_HOST 누락으로 erpSsoPool=null → "ERP DB 미설정" 503
+      ERP_HOST:          ${ERP_HOST}
+      ERP_PORT:          ${ERP_PORT:-5432}
+      ERP_DB:            ${ERP_DB:-kfiamdb}
+      ERP_USER:          ${ERP_USER:-aiuser}
+      ERP_PASS:          ${ERP_PASS}
+      # ── 보안 / 암호화 ─────────────────────────
+      BCRYPT_ROUNDS:     ${BCRYPT_ROUNDS:-10}
+      AES_KEY:           ${AES_KEY}
+      # ── 초대 링크 / LiveKit 클라이언트 URL ────
+      APP_BASE_URL:      ${APP_BASE_URL}
+      LIVEKIT_WS_URL:    ${LIVEKIT_WS_URL}
+       # ── 이메일 (──────────────────
+      MAIL_HOST:         ${MAIL_HOST:-smtp.office365.com}
+      MAIL_PORT:         ${MAIL_PORT:-587}
+      MAIL_USER:         ${MAIL_USER}
+      MAIL_PASS:         ${MAIL_PASS}
+      MAIL_FROM:         ${MAIL_FROM}
+      CLIENT_URL:        ${CLIENT_URL}
+      # ── FCM 푸시 알림 ─────────────────────────
+      FIREBASE_SA_KEY:   /app/config/firebase-service-account.json
+      # ── [NEW 2026-06-02] APNs VoIP (iOS 통화 푸시) ──
+      APNS_KEY_ID:        ${APNS_KEY_ID}
+      APNS_TEAM_ID:       ${APNS_TEAM_ID}
+      APNS_KEY_PATH: ${APNS_AUTH_KEY_PATH:-/app/config/AuthKey_7FPFB72Q8A.p8}
+      APNS_BUNDLE_ID:     ${APNS_BUNDLE_ID:-com.kfs.assettalk.app}
+      APNS_PRODUCTION:    ${APNS_PRODUCTION:-true}
+
+      SENDMSG_API_KEY:    ${SENDMSG_API_KEY:-true}
+
+      # ── [NEW 2026-07-22] 앱 강제/권장 업데이트 (min_version) ──
+      #   GET /api/app/version 판정 기준. 0 이면 비활성(안전 기본값).
+      #   ⚠️ APP_MIN_BUILD_* 는 스토어에 실제 게시된 빌드 이하로만 올릴 것.
+      APP_MIN_BUILD_ANDROID:    ${APP_MIN_BUILD_ANDROID:-0}
+      APP_LATEST_BUILD_ANDROID: ${APP_LATEST_BUILD_ANDROID:-0}
+      APP_MIN_BUILD_IOS:        ${APP_MIN_BUILD_IOS:-0}
+      APP_LATEST_BUILD_IOS:     ${APP_LATEST_BUILD_IOS:-0}
+      APP_LATEST_VERSION:       ${APP_LATEST_VERSION:-1.0.0}
+
+    volumes:
+      - ../server/uploads:/app/uploads
+      - ../server/uploads/recordings:/app/uploads/recordings
+      - ../server/config:/app/config:ro
+      - ${LOG_BASE:-/data1/talk-docker/logs}/server:/var/log/app
+      - /proc/stat:/host/proc/stat:ro
+      - /proc/meminfo:/host/proc/meminfo:ro
+      - /proc/diskstats:/host/proc/diskstats:ro
+      - /proc/mounts:/host/proc/mounts:ro
+      - /sys/block:/host/sys/block:ro
+
+    ports:
+      - "127.0.0.1:${SERVER_PORT:-58082}:8080"
+
+    networks:
+      - talk-net
+
+    healthcheck:
+      test: ["CMD","wget","-qO-","http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+        tag: "server/{{.Name}}"
+
+
+  # ── 4. React 클라이언트 (Vite 빌드 + Nginx) ──────────────
+  talk-client:
+    build:
+      context: ../client
+      dockerfile: Dockerfile
+    container_name: talk-client
+    restart: unless-stopped
+
+    depends_on:
+      talk-server:
+        condition: service_started
+
+    volumes:
+      - ../server/uploads:/app/uploads:ro
+      - ${LOG_BASE:-/data1/talk-docker/logs}/client:/var/log/nginx
+      - ./ssl:/etc/nginx/ssl:ro
+      - ./public:/usr/share/nginx/html/public:ro
+      - ./nginx/conf.d/talk.conf:/etc/nginx/conf.d/default.conf:ro
+
+    ports:
+      - "${CLIENT_PORT:-53080}:53080"
+      - "${CLIENT_HTTPS_PORT:-53443}:53443"
+
+    networks:
+      - talk-net
+      - tobe-proxy-net   
+
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:53080/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+        tag: "client/{{.Name}}"
+
+
+  # ── 5. ERP 동기화 ────────────────────────────────────────
+  talk-erp-sync:
+    build:
+      context: ../erp-sync
+      dockerfile: Dockerfile
+    container_name: talk-erp-sync
+    restart: unless-stopped
+
+    depends_on:
+      talk-db:
+        condition: service_healthy
+
+    environment:
+      TZ: Asia/Seoul
+      AT_HOST:         talk-db
+      AT_PORT:         "5432"
+      AT_DB:           ${POSTGRES_DB:-talk}
+      AT_USER:         ${POSTGRES_USER:-talkuser}
+      AT_PASS:         ${POSTGRES_PASSWORD:-talkuser@8282!}
+      ERP_HOST:        ${ERP_HOST:-172.20.200.130}
+      ERP_PORT:        ${ERP_PORT:-5432}
+      ERP_DB:          ${ERP_DB:-kfiamdb}
+      ERP_USER:        ${ERP_USER:-aiuser}
+      ERP_PASS:        ${ERP_PASS:-ai5100}
+      SYNC_CRON:       ${SYNC_CRON:-0 1,13 * * *}
+      BCRYPT_ROUNDS:   ${BCRYPT_ROUNDS:-10}
+      HEALTH_PORT:     "9090"
+      AT_SERVER_HOST:  talk-server
+      AT_SERVER_PORT:  "8080"
+      INTERNAL_SECRET: ${INTERNAL_SECRET:-change_in_prod}
+      SKIP_INITIAL_SYNC: "true"
+
+    volumes:
+      - ${LOG_BASE:-/data1/talk-docker/logs}/erp-sync:/var/log/app
+
+    ports:
+      - "127.0.0.1:${ERP_HEALTH_PORT:-59090}:9090"
+
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/ready"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+    networks:
+      - talk-net
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+        tag: "erp-sync/{{.Name}}"
+
+
+  # ── 6. LiveKit 미디어 서버 ───────────────────────────────
+  # [v3 2026-05-07] network_mode: host 로 전환
+  #   이유: bridge 모드(이전)에서는 컨테이너가 Docker 가상 NIC(192.168.144.2) 갇힘
+  #         → 호스트의 사내/공인 IP 를 ICE candidate 로 advertise 못 함
+  #         → WebRTC PC connection 실패 ("could not establish pc connection")
+  #   변경: host 네트워크 모드 → 컨테이너가 호스트 NIC 직접 사용
+  #         livekit.yaml 의 ips.includes (172.20.200.140, 183.96.184.1) 가 정상 매칭
+  talk-livekit:
+    image: livekit/livekit-server:latest
+    container_name: talk-livekit
+    restart: unless-stopped
+
+    network_mode: host    # ★ bridge → host (talk-net 사용 안 함)
+
+    volumes:
+      - ./livekit/livekit.yaml:/livekit.yaml:ro
+      - ./ssl:/ssl:ro      
+
+    command: --config /livekit.yaml
+
+    # [NEW 2026-06-22] LiveKit HTTP(7880) 응답 확인 — 루트 GET 시 'OK' 200 반환(alpine busybox wget).
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:7880/ >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+    # ports 섹션 삭제 — host 모드에선 컨테이너가 호스트 NIC 직접 사용
+    # networks 섹션 삭제 — host 모드와 호환 안 됨
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+        tag: "livekit/{{.Name}}"
+
+
+  # ── 6-a. Redis (LiveKit ↔ Egress 통신 큐) ────────────────
+  #   [NEW 2026-06-19] Egress 는 Redis 로 LiveKit 과 통신 → 녹취에 필수.
+  #   host 네트워크인 talk-livekit / egress 가 127.0.0.1:6379 로 접근하도록 호스트에 노출.
+  talk-redis:
+    image: redis:7-alpine
+    container_name: talk-redis
+    restart: unless-stopped
+    command: redis-server --save "" --appendonly no
+    ports:
+      - "127.0.0.1:6379:6379"
+    networks:
+      - talk-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+        tag: "redis/{{.Name}}"
+
+
+  # ── 6-b. LiveKit Egress (서버 녹취) ──────────────────────
+  #   [NEW 2026-06-19] 참가자별 개별 녹음 → ../server/uploads/recordings 에 기록
+  #   (talk-server 의 /app/uploads/recordings 와 동일 호스트 경로 → 서버가 바로 접근)
+  talk-livekit-egress:
+    image: livekit/egress:latest
+    container_name: talk-livekit-egress
+    restart: unless-stopped
+    network_mode: host       # LiveKit(7880)·Redis(6379)·미디어 접근
+    cap_add:
+      - SYS_ADMIN
+    environment:
+      EGRESS_CONFIG_FILE: /egress.yaml
+    volumes:
+      - ./livekit/egress.yaml:/egress.yaml:ro
+      - ../server/uploads/recordings:/out
+    depends_on:
+      talk-redis:
+        condition: service_healthy
+
+    # [NEW 2026-06-22] egress 프로세스 생존 확인(HTTP 포트 미노출 — 공식 명 기반).
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f egress >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+        tag: "egress/{{.Name}}"
+
+
+  # ── 6-c. coturn (외부 단말용 TURN 릴레이) ──────────────────
+  #   [NEW 2026-06-22] LiveKit 내장 TURN 은 클라이언트에 turns:도메인:443 만 광고 → 443 도달 불가로
+  #     외부(셀룰러) 통화 전멸. coturn(정적 자격증명)을 3478/UDP·5349/TLS(이미 방화벽 DNAT)에 띄우고
+  #     livekit.yaml 의 turn_servers 로 광고 → 광고 포트를 직접 통제(443 비의존).
+  #   ⚠️ livekit.yaml 에서 turn.enabled:false 로 두어 3478/5349 를 coturn 에 양보해야 충돌 없음.
+  #   relay 주소를 내부 IP 로 광고하므로(turnserver.conf 에 external-ip 없음) 내부 SFU 가 직접 도달.
+  talk-coturn:
+    image: coturn/coturn:latest
+    container_name: talk-coturn
+    restart: unless-stopped
+
+    network_mode: host                 # 3478/5349 직접 + relay↔SFU 로컬 통신
+
+    volumes:
+      - ./coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+      - ./ssl:/ssl:ro
+
+    command: ["-c", "/etc/coturn/turnserver.conf"]
+
+    # [NEW 2026-06-22] coturn 헬스체크 — 3478 STUN 응답 확인.
+    #   번들된 turnutils_stunclient 로 127.0.0.1:3478 에 STUN 바인딩 요청 → 응답(reflexive)이면 정상.
+    #   프로세스 생존이 아닌 "실제 STUN 서빙"을 검증(추가 패키지 불필요).
+    healthcheck: 
+      test: ["CMD-SHELL", "timeout 4 turnutils_stunclient 172.20.200.140 2>&1 | grep -qi reflexive || exit 1"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 15s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+        tag: "coturn/{{.Name}}"
+
+
+  # ── 7. PostgreSQL 백업 ───────────────────────────────────
+  talk-db-backup:
+    image: postgres:16-alpine
+    container_name: talk-db-backup
+    restart: unless-stopped
+
+    depends_on:
+      talk-db:
+        condition: service_healthy
+
+    environment:
+      TZ:               Asia/Seoul
+      PGHOST:           talk-db
+      PGPORT:           "5432"
+      PGDATABASE:       ${POSTGRES_DB:-talk}
+      PGUSER:           ${POSTGRES_USER:-talkuser}
+      PGPASSWORD:       ${POSTGRES_PASSWORD:-talkuser@8282!}
+      BACKUP_KEEP_DAYS: "${BACKUP_KEEP_DAYS:-30}"
+      BACKUP_DIR:       /backup
+
+    volumes:
+      - /data1/talk-docker/backup/db:/backup
+      - ./postgres/backup.sh:/usr/local/bin/backup.sh
+      - ./postgres/backup-cron:/tmp/backup-cron:ro
+
+    networks:
+      - talk-net
+
+    command: >
+      sh -c "
+        apk add --no-cache dcron > /dev/null 2>&1 &&
+        crontab /tmp/backup-cron &&
+        echo '[backup] 스케줄러 시작' &&
+        crontab -l &&
+        crond -f -l 8
+      "
+
+    # [NEW 2026-06-22] 백업 스케줄러(crond) 생존 확인.
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep crond >/dev/null 2>&1 || exit 1"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+        tag: "backup/{{.Name}}"
+
+
+  # ── 8. 로그 수집기 ────────────────────────────────────────
+  talk-log-collector:
+    image: alpine:3.19
+    container_name: talk-log-collector
+    restart: unless-stopped
+
+    environment:
+      TZ:       Asia/Seoul
+      LOG_BASE: /logs
+      KEEP_DAYS: "${LOG_KEEP_DAYS:-30}"
+
+    volumes:
+      - ${LOG_BASE:-/data1/talk-docker/logs}:/logs
+
+    command: >
+      sh -c "
+        mkdir -p /logs/server /logs/client /logs/erp-sync /logs/archive &&
+        printf '#!/bin/sh\nDATE=$$(date +%%Y-%%m-%%d)\nKEEP=$${KEEP_DAYS:-30}\nfor SVC in server client erp-sync; do\n  [ -d /logs/$$SVC ] || continue\n  DST=/logs/archive/$$DATE/$$SVC\n  mkdir -p $$DST\n  find /logs/$$SVC -name \"*.log\" -mtime +0 -exec cp {} $$DST/ \\; 2>/dev/null\n  echo \"[$$(date +%%H:%%M:%%S)] $$SVC done\"\ndone\nfind /logs/archive -maxdepth 1 -type d -name \"????-??-??\" -mtime +$$KEEP -exec rm -rf {} \\; 2>/dev/null\necho \"[$$(date +%%Y-%%m-%%d\\ %%H:%%M:%%S)] rotate 완료\"\n' > /logs/rotate.sh &&
+        chmod +x /logs/rotate.sh &&
+        echo '0 0 * * * sh /logs/rotate.sh >> /logs/rotate.log 2>&1' | crontab - &&
+        echo '[log-collector] 시작 OK' &&
+        crond -f -l 6
+      "
+
+    # [NEW 2026-06-22] 로그 로테이션 스케줄러(crond) 생존 확인.
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep crond >/dev/null 2>&1 || exit 1"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+    networks:
+      - talk-net
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "2m"
+        max-file: "2"
+
+
+volumes:
+  talk_pgdata:  { driver: local }
+  talk_pgadmin: { driver: local }
+
+
+networks:
+  talk-net:
+    driver: bridge
+  tobe-proxy-net:       
+    external: true
+    name: tobe-proxy-net

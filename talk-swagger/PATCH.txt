@@ -1,0 +1,40 @@
+// ================================================================
+//  assetTalk server.js — Swagger 추가 패치
+//  아래 두 블록을 server.js의 지정 위치에 삽입합니다.
+// ================================================================
+
+// ── [1] 파일 상단 require 블록에 추가 ────────────────────────
+//  (const express = require('express'); 바로 아래)
+const { setupSwagger } = require('./swagger/index');
+
+
+// ── [2] 서버 시작 직전 (app.listen 바로 위)에 추가 ───────────
+setupSwagger(app);
+// ================================================================
+
+
+// ── server.js 에 한 번에 패치하는 셸 명령 ────────────────────
+//
+//  1. swagger 디렉토리 복사
+//     cp -r swagger/ /data1/talk-docker/server/swagger/
+//
+//  2. require 삽입 (const express = ... 다음 줄)
+//     sed -i "/const express = require('express');/a const { setupSwagger } = require('./swagger/index');" \
+//       /data1/talk-docker/server/server.js
+//
+//  3. setupSwagger(app) 삽입 (app.listen 바로 위)
+//     sed -i "/app\.listen(/i setupSwagger(app);" \
+//       /data1/talk-docker/server/server.js
+//
+//  4. 패키지 설치
+//     cd /data1/talk-docker/server
+//     npm install swagger-ui-express swagger-jsdoc js-yaml
+//
+//  5. 컨테이너 재시작
+//     cd /data1/talk-docker/docker
+//     docker compose restart talk-server
+//
+//  6. 확인
+//     curl http://localhost:58082/api-docs  (내부 포트)
+//     또는 브라우저에서 https://talk.k-fs.co.kr/api-docs
+// ================================================================

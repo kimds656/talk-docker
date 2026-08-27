@@ -1,0 +1,64 @@
+# =================================================================
+# @file   assettalk/docker/nginx/nginx.conf
+# @role   Nginx 메인 설정 파일
+#         docker/docker-compose.yml 에서 /etc/nginx/nginx.conf 로 마운트
+#         가상 호스트 세부 설정은 conf.d/assettalk.conf 에서 관리
+# =================================================================
+
+# Nginx 워커 프로세스 실행 유저
+user  nginx;
+
+# 워커 프로세스 수 (auto = CPU 코어 수에 맞게 자동 설정)
+worker_processes  auto;
+
+# 에러 로그 경로 및 레벨 (debug / info / notice / warn / error / crit)
+error_log  /var/log/nginx/error.log warn;
+
+# 마스터 프로세스 PID 파일 경로
+pid        /var/run/nginx.pid;
+
+
+events {
+    # 워커 프로세스 1개당 최대 동시 접속 수
+    # WebSocket 연결은 장시간 유지되므로 충분히 설정
+    worker_connections  1024;
+}
+
+
+http {
+    # MIME 타입 매핑 (Nginx 기본 제공)
+    include       /etc/nginx/mime.types;
+
+    # MIME 타입 매핑에 없는 파일의 기본 타입
+    default_type  application/octet-stream;
+
+    # 접근 로그 포맷 정의
+    log_format  main  '$remote_addr - $remote_user [$time_local] "$request" '
+                      '$status $body_bytes_sent "$http_referer" '
+                      '"$http_user_agent" "$http_x_forwarded_for"';
+
+    # 접근 로그 출력 경로
+    access_log  /var/log/nginx/access.log  main;
+
+    # 커널 sendfile() 시스템 콜 사용 (정적 파일 서빙 성능 향상)
+    sendfile        on;
+
+    # sendfile + TCP_CORK: 패킷을 모아서 한번에 전송 (처리량 향상)
+    tcp_nopush      on;
+
+    # TCP_NODELAY: 소켓 버퍼 비우지 않고 즉시 전송 (WebSocket 레이턴시 감소)
+    tcp_nodelay     on;
+
+    # Keep-Alive 연결 유지 시간 (초)
+    keepalive_timeout  65;
+
+    # gzip 압축 활성화 (HTML, CSS, JS, JSON 등 텍스트 응답 크기 감소)
+    gzip  on;
+
+    # 파일 업로드 최대 크기 — multer MAX_FILE_SIZE(50MB) 와 맞춤
+    # 이 값보다 큰 요청은 Nginx 에서 413 Request Entity Too Large 반환
+    client_max_body_size  50M;
+
+    # 가상 호스트 설정 파일 로드 (conf.d/assettalk.conf)
+    include  /etc/nginx/conf.d/*.conf;
+}

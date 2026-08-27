@@ -1,0 +1,128 @@
+-- ================================================================
+--  assetTalk — 05_erp.sql
+--  업무: ERP 연동 도메인
+--  포함: erp_users, erp_sync_log, erp_sync_error_log, to_decrypts()
+--  의존: 01_core.sql (tenants, users)
+--  실행: 01_core.sql 이후 실행 (ERP 연동 사용 시에만 필요)
+-- ================================================================
+
+-- ──────────────────────────────────────────────────────────────
+--  1. erp_users — ERP 원본 데이터 + assettalk users 매핑
+--     emp_no   : PK, 이메일 변경 추적 기준키 (불변)
+--     user_id  : assettalk users.id 논리 연결
+-- ──────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS erp_users (
+  emp_no         TEXT  PRIMARY KEY,
+  company_id     TEXT,
+  company_domain TEXT,
+  email_addr     TEXT,
+  pwd            TEXT,   -- ERP 암호문(hex) raw 보관
+  emp_nm         TEXT,
+  company_nm     TEXT,
+  retire_yn      TEXT,        -- Y=퇴사 → users.is_active=FALSE
+  user_id        UUID,           -- assettalk users.id (FK 없음, 논리 연결)
+  synced_at      TIMESTAMPTZ    NOT NULL DEFAULT NOW()
+);
+
+COMMENT ON TABLE  erp_users            IS 'ERP 원본 데이터 + assetTalk users 매핑 테이블';
+COMMENT ON COLUMN erp_users.retire_yn  IS 'Y=퇴사 → users.is_active=FALSE 처리';
+COMMENT ON COLUMN erp_users.user_id    IS 'assettalk users.id 논리 연결 (FK 제약 없음)';
+
+CREATE INDEX IF NOT EXISTS idx_erp_users_email   ON erp_users(email_addr);
+CREATE INDEX IF NOT EXISTS idx_erp_users_user_id ON erp_users(user_id);
+CREATE INDEX IF NOT EXISTS idx_erp_users_retire  ON erp_users(retire_yn);
+
+-- ──────────────────────────────────────────────────────────────
+--  2. erp_sync_log — 동기화 배치 실행 이력
+-- ──────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS erp_sync_log (
+  id               SERIAL      PRIMARY KEY,
+  started_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  finished_at      TIMESTAMPTZ,
+  erp_rows         INT         DEFAULT 0,   -- ERP 조회 건수
+  -- 테넌트 변동
+  tenant_new       INT         DEFAULT 0,
+  tenant_updated   INT         DEFAULT 0,
+  -- 사용자 변동
+  user_new         INT         DEFAULT 0,
+  user_updated     INT         DEFAULT 0,
+  chg_email        INT         DEFAULT 0,
+  chg_username     INT         DEFAULT 0,
+  chg_tenant       INT         DEFAULT 0,
+  chg_password     INT         DEFAULT 0,
+  chg_lock         INT         DEFAULT 0,   -- is_active 변동 (퇴사/복직)
+  user_locked      INT         DEFAULT 0,   -- is_active=FALSE (퇴사)
+  user_unlocked    INT         DEFAULT 0,   -- is_active=TRUE  (복직)
+  email_skipped    INT         DEFAULT 0,
+  errors           INT         DEFAULT 0,
+  error_user_count INT         DEFAULT 0,   -- erp_sync_error_log 행 수
+  status           TEXT DEFAULT 'running',  -- running | done | error
+  message          TEXT
+);
+
+COMMENT ON TABLE erp_sync_log              IS 'ERP 동기화 배치 실행 이력';
+COMMENT ON COLUMN erp_sync_log.chg_lock    IS 'is_active 변동 건수 (퇴사/복직)';
+COMMENT ON COLUMN erp_sync_log.user_locked IS 'is_active=FALSE 처리 건수 (퇴사)';
+
+CREATE INDEX IF NOT EXISTS idx_erp_sync_log_date   ON erp_sync_log(started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_erp_sync_log_status ON erp_sync_log(status);
+
+-- ──────────────────────────────────────────────────────────────
+--  3. erp_sync_error_log — 개별 사용자 동기화 오류
+--     오류 유형:
+--       EMAIL_INVALID : 이메일 형식 오류/누락
+--       NO_TENANT     : 테넌트 매핑 실패 (company_domain 없음)
+--       DECRYPT_FAIL  : 비밀번호 복호화 실패 (to_decrypts 오류)
+--       NO_PASSWORD   : 복호화 후 비밀번호 없음 (신규 INSERT 불가)
+--       INSERT_FAIL   : users 테이블 INSERT 오류
+--       UPDATE_FAIL   : users 테이블 UPDATE 오류
+-- ──────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS erp_sync_error_log (
+  id         SERIAL      PRIMARY KEY,
+  sync_id    INT         REFERENCES erp_sync_log(id) ON DELETE CASCADE,
+  emp_no     TEXT,
+  email      TEXT,
+  company_id TEXT,
+  company_nm TEXT,
+  error_type TEXT NOT NULL,
+  error_msg  TEXT,
+  raw_data   JSONB,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+COMMENT ON TABLE erp_sync_error_log IS 'ERP 동기화 개별 사용자 오류 로그';
+
+CREATE INDEX IF NOT EXISTS idx_erp_sync_err_sync ON erp_sync_error_log(sync_id);
+CREATE INDEX IF NOT EXISTS idx_erp_sync_err_email ON erp_sync_error_log(email);
+CREATE INDEX IF NOT EXISTS idx_erp_sync_err_type  ON erp_sync_error_log(error_type);
+CREATE INDEX IF NOT EXISTS idx_erp_sync_err_date  ON erp_sync_error_log(created_at DESC);
+
+-- ──────────────────────────────────────────────────────────────
+--  4. to_decrypts() — ERP 비밀번호 복호화 함수
+--     ERP에서 AES 암호화된 비밀번호를 평문으로 복호화
+-- ──────────────────────────────────────────────────────────────
+CREATE OR REPLACE FUNCTION public.to_decrypts(data character varying)
+RETURNS character varying
+LANGUAGE plpgsql
+COST 100 VOLATILE PARALLEL UNSAFE
+AS $$
+BEGIN
+  RETURN convert_from(
+    decrypt(
+      decode(data, 'hex'),
+      'hpQCmjsbv7wBAL+nrD6Usuxy1ZPgWFTWU6t32ZCNLZY=',
+      'aes'
+    ),
+    'utf8'
+  );
+END;
+$$;
+
+COMMENT ON FUNCTION public.to_decrypts IS 'ERP AES 암호화 비밀번호 복호화';
+
+-- ── 확인 ──────────────────────────────────────────────────────
+SELECT table_name
+FROM information_schema.tables
+WHERE table_schema = 'public'
+  AND table_name IN ('erp_users', 'erp_sync_log', 'erp_sync_error_log')
+ORDER BY table_name;

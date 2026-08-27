@@ -1,0 +1,91 @@
+# ────────────────────────────────────────────────
+# Flutter / Dart
+# ────────────────────────────────────────────────
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+build/
+.flutter-cache/
+
+# Generated files
+*.g.dart
+*.freezed.dart
+*.gr.dart
+*.config.dart
+
+# Test coverage
+coverage/
+test/.test_coverage.dart
+
+# ────────────────────────────────────────────────
+# IDE / Editor
+# ────────────────────────────────────────────────
+.idea/
+.vscode/
+*.iml
+*.ipr
+*.iws
+.atom/
+
+# ────────────────────────────────────────────────
+# iOS
+# ────────────────────────────────────────────────
+**/ios/Flutter/.last_build_id
+**/ios/Flutter/App.framework
+**/ios/Flutter/Flutter.framework
+**/ios/Flutter/Flutter.podspec
+**/ios/Flutter/Generated.xcconfig
+**/ios/Flutter/ephemeral
+**/ios/Flutter/app.flx
+**/ios/Flutter/app.zip
+**/ios/Flutter/flutter_assets/
+**/ios/Flutter/flutter_export_environment.sh
+**/ios/ServiceDefinitions.json
+**/ios/Runner/GeneratedPluginRegistrant.*
+**/ios/Pods/
+**/ios/Runner.xcworkspace/xcuserdata/
+**/ios/Runner.xcodeproj/xcuserdata/
+
+# ────────────────────────────────────────────────
+# Android
+# ────────────────────────────────────────────────
+**/android/**/gradle-wrapper.jar
+**/android/.gradle
+**/android/captures/
+**/android/gradlew
+**/android/gradlew.bat
+**/android/local.properties
+**/android/**/GeneratedPluginRegistrant.java
+**/android/key.properties
+**/android/app/release/
+**/android/.idea/
+**/android/.cxx/
+
+# Keystore — 사내 보안
+*.jks
+*.keystore
+
+# ────────────────────────────────────────────────
+# 환경 변수 / 시크릿
+# ────────────────────────────────────────────────
+.env
+.env.local
+.env.production
+google-services.json
+GoogleService-Info.plist
+firebase_options.dart
+
+# ────────────────────────────────────────────────
+# OS
+# ────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+
+# ────────────────────────────────────────────────
+# Logs
+# ────────────────────────────────────────────────
+*.log
+*.tmp

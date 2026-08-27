@@ -1,0 +1,89 @@
+#!/bin/bash
+# ═══════════════════════════════════════════════
+#  assetTalk 로그 설정 스크립트
+#  sudo ./setup-logrotate.sh
+# ═══════════════════════════════════════════════
+
+LOG_DIR="/opt/assettalk/logs"
+mkdir -p "$LOG_DIR"
+chmod 755 "$LOG_DIR"
+
+# ── 1. logrotate 설정 파일 생성 ──────────────────
+cat > /etc/logrotate.d/assettalk << 'CONF'
+/opt/assettalk/logs/server.log
+/opt/assettalk/logs/client.log
+/opt/assettalk/logs/erp-sync.log
+/opt/assettalk/logs/postgres.log {
+    daily
+    rotate 90
+    dateext
+    dateformat .%Y%m%d
+    extension .log
+    compress
+    delaycompress
+    missingok
+    notifempty
+    create 0644 root root
+    sharedscripts
+    postrotate
+        echo "[$(date '+%Y-%m-%d %H:%M:%S')] logrotate 완료" >> /opt/assettalk/logs/rotate.log
+    endscript
+}
+CONF
+
+echo "✓ logrotate 설정 완료: /etc/logrotate.d/assettalk"
+
+# ── 2. 로그 수집 스크립트 생성 ───────────────────
+cat > /opt/assettalk/collect-logs.sh << 'SCRIPT'
+#!/bin/bash
+# docker logs → 파일로 수집 (매분 또는 cron 실행)
+LOG_DIR="/opt/assettalk/logs"
+DATE=$(date +%Y%m%d)
+
+declare -A CONTAINERS=(
+  ["server"]="assettalk-server"
+  ["client"]="assettalk-client"
+  ["erp-sync"]="assettalk-erp-sync"
+  ["postgres"]="assettalk-postgres"
+)
+
+for KEY in "${!CONTAINERS[@]}"; do
+  CONTAINER="${CONTAINERS[$KEY]}"
+  LOG_FILE="${LOG_DIR}/${KEY}.log"
+
+  if docker ps --format '{{.Names}}' 2>/dev/null | grep -q "^${CONTAINER}$"; then
+    # 마지막 수집 시점 이후 로그만 추가
+    SINCE_FILE="${LOG_DIR}/.since_${KEY}"
+    SINCE=$(cat "$SINCE_FILE" 2>/dev/null || echo "1970-01-01T00:00:00")
+    NOW=$(date -u +%Y-%m-%dT%H:%M:%S)
+
+    docker logs \
+      --since="$SINCE" \
+      --until="$NOW" \
+      --timestamps \
+      "$CONTAINER" >> "$LOG_FILE" 2>&1
+
+    echo "$NOW" > "$SINCE_FILE"
+  fi
+done
+SCRIPT
+
+chmod +x /opt/assettalk/collect-logs.sh
+
+# ── 3. cron 등록 ─────────────────────────────────
+# 5분마다 로그 수집
+(crontab -l 2>/dev/null | grep -v "collect-logs\|logrotate.*assettalk"; \
+ echo "*/5 * * * * /opt/assettalk/collect-logs.sh >> /opt/assettalk/logs/collect.log 2>&1"; \
+ echo "0 0 * * * /usr/sbin/logrotate /etc/logrotate.d/assettalk") | crontab -
+
+echo "✓ cron 등록 완료 (5분마다 수집, 자정 로테이션)"
+echo ""
+echo "결과 예시:"
+echo "  /opt/assettalk/logs/server.log          ← 오늘 로그"
+echo "  /opt/assettalk/logs/server.20260315.log  ← 어제 로그"
+echo "  /opt/assettalk/logs/client.log"
+echo "  /opt/assettalk/logs/client.20260315.log"
+echo ""
+echo "즉시 테스트:"
+echo "  sudo /opt/assettalk/collect-logs.sh"
+echo "  sudo logrotate -f /etc/logrotate.d/assettalk"

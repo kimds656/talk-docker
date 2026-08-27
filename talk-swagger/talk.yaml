@@ -1,0 +1,2077 @@
+openapi: 3.0.0
+
+info:
+  title: assetTalk API
+  version: 1.0.0
+  description: |
+    assetTalk 메신저통합시스템 REST API
+
+    ## 인증
+    - `POST /api/login` 으로 JWT 토큰 발급
+    - 이후 모든 요청 헤더에 `Authorization: Bearer {token}` 포함
+    - 또는 `at_session` httpOnly 쿠키 자동 적용
+
+    ## 권한 레벨
+    - `auth` — 로그인 사용자
+    - `adminAuth` — 시스템 관리자 (`is_admin=true`)
+
+servers:
+  - url: /
+    description: 운영 서버
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: POST /api/login 으로 발급받은 JWT 토큰
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        error: { type: string, example: 오류 메시지 }
+
+    User:
+      type: object
+      properties:
+        id:          { type: string, format: uuid }
+        username:    { type: string, example: 홍길동 }
+        displayName: { type: string, example: 홍길동 }
+        email:       { type: string, format: email }
+        avatarUrl:   { type: string, nullable: true }
+        tenantId:    { type: string, format: uuid }
+        tenantName:  { type: string, example: DEMO 주식회사 }
+        isAdmin:     { type: boolean }
+        isErpMember: { type: boolean }
+        memberType:  { type: integer, description: '1=ERP, 2=일반회원사, 3=일반회원, 9=비회원' }
+        isPrimary:   { type: boolean }
+        aliasSeq:    { type: integer }
+
+    Room:
+      type: object
+      properties:
+        id:         { type: string, format: uuid }
+        name:       { type: string }
+        type:       { type: string, enum: [direct, group] }
+        scope:      { type: string, enum: [tenant, global] }
+        tenantId:   { type: string, format: uuid }
+        members:    { type: array, items: { type: string, format: uuid } }
+        createdAt:  { type: string, format: date-time }
+        isBotRoom:  { type: boolean }
+
+    Message:
+      type: object
+      properties:
+        id:        { type: string, format: uuid }
+        roomId:    { type: string, format: uuid }
+        senderId:  { type: string, format: uuid }
+        content:   { type: string }
+        msgType:   { type: string, enum: [text, file, image, system] }
+        createdAt: { type: string, format: date-time }
+
+    Note:
+      type: object
+      properties:
+        id:         { type: string, format: uuid }
+        senderId:   { type: string, format: uuid }
+        receiverId: { type: string, format: uuid }
+        subject:    { type: string }
+        content:    { type: string }
+        isRead:     { type: boolean }
+        isStarred:  { type: boolean }
+        createdAt:  { type: string, format: date-time }
+
+    Memo:
+      type: object
+      properties:
+        id:        { type: string, format: uuid }
+        title:     { type: string }
+        content:   { type: string }
+        folderId:  { type: string, format: uuid, nullable: true }
+        tags:      { type: array, items: { type: string } }
+        createdAt: { type: string, format: date-time }
+
+    Invitation:
+      type: object
+      properties:
+        id:          { type: string, format: uuid }
+        roomId:      { type: string, format: uuid }
+        roomName:    { type: string }
+        inviterId:   { type: string, format: uuid }
+        inviterName: { type: string }
+        status:      { type: string, enum: [pending, accepted, rejected] }
+        createdAt:   { type: string, format: date-time }
+
+security:
+  - bearerAuth: []
+
+tags:
+  - { name: 헬스체크,  description: '서버 상태 확인' }
+  - { name: 인증,      description: '로그인 / 로그아웃 / 회원가입 / 아이디·비밀번호 찾기' }
+  - { name: 사용자,    description: '프로필 / 아바타 / 비밀번호 변경 / 탈퇴' }
+  - { name: 테넌트,    description: '테넌트(회원사) 조회' }
+  - { name: 채팅방,    description: '1:1 / 그룹 채팅방 생성 · 조회 · 관리' }
+  - { name: 다이렉트,  description: '1:1 대화 요청 / 수락 / 거절' }
+  - { name: 메시지,    description: '채팅방 메시지 조회 / 읽음 처리' }
+  - { name: 초대,      description: '그룹 초대 발송 / 수락 / 거절 / 취소' }
+  - { name: 파일,      description: '파일 업로드 / 방 파일 목록' }
+  - { name: 쪽지,      description: '쪽지 발송 · 수신함 · 발신함 · 즐겨찾기' }
+  - { name: 메모,      description: '개인 메모 CRUD / 태그 / 폴더' }
+  - { name: 알림,      description: '인앱 알림 / Web Push 구독' }
+  - { name: 검색,      description: '통합 검색 (사용자 · 메시지 · 파일)' }
+  - { name: 조직,      description: '조직도 멤버 관리' }
+  - { name: 차단,      description: '사용자 차단 / 해제' }
+  - { name: 녹취,      description: '음성녹취 업로드 / 목록 / 다운로드 / 삭제' }
+  - { name: 내부,      description: 'ERP 알림 등 내부 서버 간 API' }
+  - { name: 어드민,    description: '관리자 전용 (adminAuth 필요)' }
+
+paths:
+
+  # ════════════════════════════════════════════════════════════
+  #  헬스체크
+  # ════════════════════════════════════════════════════════════
+  /health:
+    get:
+      tags: [헬스체크]
+      summary: 서버 상태 확인
+      security: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:   { type: string, example: ok }
+                  db:       { type: string, example: ok }
+                  uptime:   { type: number }
+
+  # ════════════════════════════════════════════════════════════
+  #  테넌트 (공개)
+  # ════════════════════════════════════════════════════════════
+  /api/tenants/public:
+    get:
+      tags: [테넌트]
+      summary: 공개 테넌트 목록 (로그인 불필요)
+      security: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:          { type: string, format: uuid }
+                    tenant_name: { type: string }
+                    tenant_type: { type: integer }
+
+  /api/tenants/check:
+    get:
+      tags: [테넌트]
+      summary: 테넌트명 중복 확인
+      security: []
+      parameters:
+        - { name: name, in: query, required: true, schema: { type: string } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  exists: { type: boolean }
+
+  /api/tenants:
+    get:
+      tags: [테넌트]
+      summary: 접근 가능한 테넌트 목록
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:          { type: string, format: uuid }
+                    tenant_name: { type: string }
+
+  # ════════════════════════════════════════════════════════════
+  #  인증
+  # ════════════════════════════════════════════════════════════
+  /api/register:
+    post:
+      tags: [인증]
+      summary: 회원가입
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, email, password]
+              properties:
+                username:   { type: string, example: 홍길동 }
+                email:      { type: string, format: email, example: hong@demo.co.kr }
+                password:   { type: string, minLength: 6 }
+                tenantName: { type: string, description: '일반회원사(general) 가입 시 필수', example: DEMO 주식회사 }
+                memberType:
+                  type: string
+                  enum: [normal, general, guest]
+                  default: normal
+                  description: |
+                    normal  = 일반회원 (관리자 승인 필요)
+                    general = 일반회원사 대표 (관리자 승인 필요)
+                    guest   = 비회원 (즉시 활성)
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:    { type: string }
+                  userId:     { type: string, format: uuid }
+                  tenantId:   { type: string, format: uuid }
+                  tenantName: { type: string }
+                  pending:    { type: boolean, description: '관리자 승인 대기 여부' }
+        '409': { description: 이미 사용 중인 이메일 }
+
+  /api/applications:
+    post:
+      tags: [인증]
+      summary: ERP 회원 가입 신청 (별도 신청 폼)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                companyName: { type: string }
+                applicantName: { type: string }
+                email:       { type: string, format: email }
+                phone:       { type: string }
+                note:        { type: string }
+      responses:
+        '201': { description: 신청 완료 }
+
+  /api/login:
+    post:
+      tags: [인증]
+      summary: 로그인
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:    { type: string, format: email, example: hong@demo.co.kr }
+                password: { type: string, example: 'P@ssw0rd!' }
+      responses:
+        '200':
+          description: 로그인 성공 (JWT 쿠키 `at_session` 자동 설정)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token: { type: string, description: JWT Bearer 토큰 }
+                  user:  { $ref: '#/components/schemas/User' }
+        '401': { description: '이메일 또는 비밀번호 불일치 (남은 시도 횟수 포함)' }
+        '403': { description: '비활성 / 잠금 / 승인 대기' }
+
+  /api/logout:
+    post:
+      tags: [인증]
+      summary: 로그아웃 (at_session 쿠키 삭제)
+      responses:
+        '200': { description: 로그아웃 완료 }
+
+  /api/find-id:
+    post:
+      tags: [인증]
+      summary: 아이디(이메일) 찾기
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, tenantName]
+              properties:
+                username:   { type: string, example: 홍길동 }
+                tenantName: { type: string, example: DEMO 주식회사 }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  maskedEmail: { type: string, example: ho***@demo.co.kr }
+
+  /api/find-pw:
+    post:
+      tags: [인증]
+      summary: 비밀번호 재설정 (임시 비밀번호 발급)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, username]
+              properties:
+                email:    { type: string, format: email }
+                username: { type: string }
+      responses:
+        '200': { description: 임시 비밀번호 발급 완료 }
+
+  # ════════════════════════════════════════════════════════════
+  #  사용자
+  # ════════════════════════════════════════════════════════════
+  /api/users:
+    get:
+      tags: [사용자]
+      summary: 접근 가능한 사용자 목록
+      parameters:
+        - { name: tenantId, in: query, schema: { type: string, format: uuid }, description: '특정 테넌트로 필터' }
+        - { name: search,   in: query, schema: { type: string }, description: '이름 검색' }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/User' }
+
+  /api/users/{userId}/avatar:
+    get:
+      tags: [사용자]
+      summary: 사용자 아바타 이미지 조회
+      parameters:
+        - { name: userId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 'Base64 이미지 또는 기본 아바타' }
+
+  /api/users/me/avatar:
+    post:
+      tags: [사용자]
+      summary: 내 아바타 업로드
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                avatar: { type: string, format: binary }
+      responses:
+        '200': { description: 아바타 저장 완료 }
+
+  /api/users/me/profile:
+    put:
+      tags: [사용자]
+      summary: 내 프로필 수정
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                username: { type: string }
+      responses:
+        '200': { description: 수정 완료 }
+
+  /api/users/me/password:
+    put:
+      tags: [사용자]
+      summary: 비밀번호 변경
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword: { type: string }
+                newPassword:     { type: string, minLength: 6 }
+      responses:
+        '200': { description: 변경 완료 }
+        '401': { description: 현재 비밀번호 불일치 }
+
+  /api/users/me/withdrawal:
+    post:
+      tags: [사용자]
+      summary: 회원 탈퇴 신청
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string }
+      responses:
+        '200': { description: 탈퇴 신청 완료 }
+
+  # ════════════════════════════════════════════════════════════
+  #  채팅방
+  # ════════════════════════════════════════════════════════════
+  /api/rooms:
+    get:
+      tags: [채팅방]
+      summary: 내 채팅방 목록
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Room' }
+
+  /api/rooms/direct:
+    post:
+      tags: [채팅방]
+      summary: 1:1 채팅방 생성 또는 기존 방 반환
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [targetUserId]
+              properties:
+                targetUserId: { type: string, format: uuid }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Room' }
+
+  /api/rooms/group:
+    post:
+      tags: [채팅방]
+      summary: 그룹 채팅방 생성
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:      { type: string, example: 프로젝트A 채팅 }
+                memberIds: { type: array, items: { type: string, format: uuid } }
+                scope:     { type: string, enum: [tenant, global], default: tenant }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Room' }
+        '403': { description: '비회원은 그룹 채팅 생성 불가' }
+
+  /api/rooms/{roomId}:
+    get:
+      tags: [채팅방]
+      summary: 채팅방 상세 정보
+      parameters:
+        - { name: roomId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Room' }
+
+  /api/rooms/{roomId}/name:
+    patch:
+      tags: [채팅방]
+      summary: 그룹 채팅방 이름 변경
+      parameters:
+        - { name: roomId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+      responses:
+        '200': { description: 이름 변경 완료 }
+
+  /api/rooms/{roomId}/can-record:
+    get:
+      tags: [채팅방]
+      summary: 녹취 가능 여부 확인
+      parameters:
+        - { name: roomId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  canRecord: { type: boolean }
+
+  /api/rooms/{roomId}/livekit-token:
+    post:
+      tags: [채팅방]
+      summary: LiveKit 통화 토큰 발급
+      parameters:
+        - { name: roomId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token: { type: string, description: LiveKit JWT 토큰 }
+
+  /api/rooms/{roomId}/accept:
+    post:
+      tags: [채팅방]
+      summary: 1:1 대화 요청 수락
+      parameters:
+        - { name: roomId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 수락 완료 }
+
+  /api/rooms/{roomId}/reject:
+    post:
+      tags: [채팅방]
+      summary: 1:1 대화 요청 거절
+      parameters:
+        - { name: roomId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 거절 완료 }
+
+  # ════════════════════════════════════════════════════════════
+  #  멤버 관리
+  # ════════════════════════════════════════════════════════════
+  /api/rooms/{roomId}/members:
+    get:
+      tags: [채팅방]
+      summary: 채팅방 멤버 목록
+      parameters:
+        - { name: roomId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/User' }
+    post:
+      tags: [채팅방]
+      summary: 멤버 추가
+      parameters:
+        - { name: roomId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userIds]
+              properties:
+                userIds: { type: array, items: { type: string, format: uuid } }
+      responses:
+        '200': { description: 멤버 추가 완료 }
+
+  /api/rooms/{roomId}/members/me:
+    delete:
+      tags: [채팅방]
+      summary: 채팅방 나가기
+      parameters:
+        - { name: roomId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 나가기 완료 }
+
+  /api/rooms/{roomId}/members/{userId}:
+    delete:
+      tags: [채팅방]
+      summary: 멤버 강제 퇴장 (방장 전용)
+      parameters:
+        - { name: roomId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: userId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 퇴장 완료 }
+
+  # ════════════════════════════════════════════════════════════
+  #  다이렉트 요청
+  # ════════════════════════════════════════════════════════════
+  /api/direct/request:
+    post:
+      tags: [다이렉트]
+      summary: 1:1 대화 요청 / 수락 / 거절 통합
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [targetId, action]
+              properties:
+                targetId: { type: string, format: uuid }
+                action:
+                  type: string
+                  enum: [request, accept, reject]
+                  description: |
+                    request = 대화 요청
+                    accept  = 요청 수락
+                    reject  = 요청 거절
+      responses:
+        '200': { description: 처리 완료 }
+
+  /api/direct-requests:
+    post:
+      tags: [다이렉트]
+      summary: 1:1 대화 요청 (레거시)
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                targetId: { type: string, format: uuid }
+      responses:
+        '200': { description: 요청 완료 }
+
+  /api/direct-requests/pending:
+    get:
+      tags: [다이렉트]
+      summary: 받은 대화 요청 목록 (대기중)
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:          { type: string, format: uuid }
+                    requesterId: { type: string, format: uuid }
+                    requesterName: { type: string }
+
+  /api/direct-requests/with/{userId}:
+    get:
+      tags: [다이렉트]
+      summary: 특정 사용자와의 대화 요청 상태 확인
+      parameters:
+        - { name: userId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, enum: [none, pending_sent, pending_received, accepted, rejected] }
+
+  /api/direct-requests/respond:
+    put:
+      tags: [다이렉트]
+      summary: 대화 요청 응답 (수락/거절)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [requestId, action]
+              properties:
+                requestId: { type: string, format: uuid }
+                action:    { type: string, enum: [accept, reject] }
+      responses:
+        '200': { description: 처리 완료 }
+
+  # ════════════════════════════════════════════════════════════
+  #  메시지
+  # ════════════════════════════════════════════════════════════
+  /api/rooms/{roomId}/messages:
+    get:
+      tags: [메시지]
+      summary: 채팅방 메시지 목록
+      parameters:
+        - { name: roomId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: before, in: query, schema: { type: string, format: date-time }, description: '커서 페이지네이션' }
+        - { name: limit,  in: query, schema: { type: integer, default: 50 } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Message' }
+
+  /api/rooms/{roomId}/read:
+    put:
+      tags: [메시지]
+      summary: 채팅방 메시지 읽음 처리
+      parameters:
+        - { name: roomId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 읽음 처리 완료 }
+
+  /api/rooms/unread-counts:
+    get:
+      tags: [메시지]
+      summary: 방별 읽지 않은 메시지 수
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  type: integer
+                example:
+                  'room-uuid-1': 3
+                  'room-uuid-2': 0
+
+  # ════════════════════════════════════════════════════════════
+  #  초대
+  # ════════════════════════════════════════════════════════════
+  /api/rooms/{roomId}/invite:
+    post:
+      tags: [초대]
+      summary: 그룹 채팅방 초대 발송
+      parameters:
+        - { name: roomId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userIds]
+              properties:
+                userIds: { type: array, items: { type: string, format: uuid } }
+      responses:
+        '200': { description: 초대 발송 완료 }
+
+  /api/rooms/{roomId}/invitations:
+    get:
+      tags: [초대]
+      summary: 방의 초대 현황 조회
+      parameters:
+        - { name: roomId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Invitation' }
+
+  /api/invitations/pending:
+    get:
+      tags: [초대]
+      summary: 받은 초대 목록 (대기중)
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Invitation' }
+
+  /api/invitations/{id}/accept:
+    post:
+      tags: [초대]
+      summary: 초대 수락
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 수락 완료 (채팅방 입장) }
+
+  /api/invitations/{id}/reject:
+    post:
+      tags: [초대]
+      summary: 초대 거절
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 거절 완료 }
+
+  /api/invitations/{id}/cancel:
+    delete:
+      tags: [초대]
+      summary: 초대 취소 (초대한 사람이 취소)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 취소 완료 }
+
+  # ════════════════════════════════════════════════════════════
+  #  파일
+  # ════════════════════════════════════════════════════════════
+  /api/upload:
+    post:
+      tags: [파일]
+      summary: 파일 업로드
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:   { type: string, format: binary }
+                roomId: { type: string, format: uuid, description: '채팅방에 첨부 시' }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url:      { type: string, description: '업로드된 파일 URL' }
+                  filename: { type: string }
+                  size:     { type: integer }
+
+  /api/rooms/{roomId}/files:
+    get:
+      tags: [파일]
+      summary: 채팅방 첨부 파일 목록
+      parameters:
+        - { name: roomId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: page,   in: query, schema: { type: integer, default: 1 } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:       { type: string, format: uuid }
+                    filename: { type: string }
+                    url:      { type: string }
+                    size:     { type: integer }
+                    uploadedAt: { type: string, format: date-time }
+
+  # ════════════════════════════════════════════════════════════
+  #  쪽지
+  # ════════════════════════════════════════════════════════════
+  /api/notes:
+    post:
+      tags: [쪽지]
+      summary: 쪽지 발송 (단건 또는 다중 수신자)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                receiverId:  { type: string, format: uuid, description: '단일 수신자' }
+                receiverIds: { type: array, items: { type: string, format: uuid }, description: '다중 수신자' }
+                subject:     { type: string, default: '' }
+                content:     { type: string }
+                attachments: { type: array, items: { type: object } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ids:     { type: array, items: { type: string, format: uuid } }
+                  sent:    { type: integer }
+                  blocked: { type: integer, description: '정책으로 차단된 수신자 수' }
+                  message: { type: string }
+
+  /api/notes/unread-count:
+    get:
+      tags: [쪽지]
+      summary: 읽지 않은 쪽지 수
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  count: { type: integer }
+
+  /api/notes/inbox:
+    get:
+      tags: [쪽지]
+      summary: 받은 쪽지함
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Note' }
+
+  /api/notes/sent:
+    get:
+      tags: [쪽지]
+      summary: 보낸 쪽지함
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Note' }
+
+  /api/notes/starred:
+    get:
+      tags: [쪽지]
+      summary: 즐겨찾기 쪽지
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Note' }
+
+  /api/notes/bulk-read:
+    put:
+      tags: [쪽지]
+      summary: 쪽지 일괄 읽음 처리
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids: { type: array, items: { type: string, format: uuid }, description: '빈 배열이면 전체 읽음' }
+      responses:
+        '200': { description: 읽음 처리 완료 }
+
+  /api/notes/{id}:
+    get:
+      tags: [쪽지]
+      summary: 쪽지 상세
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Note' }
+    delete:
+      tags: [쪽지]
+      summary: 쪽지 삭제
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 삭제 완료 }
+
+  /api/notes/{id}/read:
+    put:
+      tags: [쪽지]
+      summary: 쪽지 읽음 처리
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 읽음 처리 완료 }
+
+  /api/notes/{id}/star:
+    put:
+      tags: [쪽지]
+      summary: 쪽지 즐겨찾기 토글
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  starred: { type: boolean }
+
+  # ════════════════════════════════════════════════════════════
+  #  메모
+  # ════════════════════════════════════════════════════════════
+  /api/memos:
+    get:
+      tags: [메모]
+      summary: 메모 목록
+      parameters:
+        - { name: folderId, in: query, schema: { type: string, format: uuid } }
+        - { name: tag,      in: query, schema: { type: string } }
+        - { name: search,   in: query, schema: { type: string } }
+        - { name: page,     in: query, schema: { type: integer, default: 1 } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Memo' }
+    post:
+      tags: [메모]
+      summary: 메모 생성
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title:    { type: string }
+                content:  { type: string }
+                folderId: { type: string, format: uuid }
+                tags:     { type: array, items: { type: string } }
+      responses:
+        '201':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Memo' }
+
+  /api/memos/{id}:
+    get:
+      tags: [메모]
+      summary: 메모 상세
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Memo' }
+    patch:
+      tags: [메모]
+      summary: 메모 수정
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:    { type: string }
+                content:  { type: string }
+                folderId: { type: string, format: uuid }
+                tags:     { type: array, items: { type: string } }
+      responses:
+        '200': { description: 수정 완료 }
+    delete:
+      tags: [메모]
+      summary: 메모 삭제
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 삭제 완료 }
+
+  /api/memos/{id}/attachments:
+    post:
+      tags: [메모]
+      summary: 메모 첨부파일 추가
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        '200': { description: 첨부 완료 }
+
+  /api/memos/{id}/attachments/{attachId}:
+    delete:
+      tags: [메모]
+      summary: 메모 첨부파일 삭제
+      parameters:
+        - { name: id,       in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: attachId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 삭제 완료 }
+
+  /api/memo-tags:
+    get:
+      tags: [메모]
+      summary: 태그 목록
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:    { type: string, format: uuid }
+                    name:  { type: string }
+                    count: { type: integer }
+    post:
+      tags: [메모]
+      summary: 태그 생성
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+      responses:
+        '201': { description: 태그 생성 완료 }
+
+  /api/memo-folders:
+    get:
+      tags: [메모]
+      summary: 폴더 목록
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:    { type: string, format: uuid }
+                    name:  { type: string }
+                    count: { type: integer }
+    post:
+      tags: [메모]
+      summary: 폴더 생성
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+      responses:
+        '201': { description: 폴더 생성 완료 }
+
+  /api/memo-folders/{id}:
+    put:
+      tags: [메모]
+      summary: 폴더 이름 수정
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+      responses:
+        '200': { description: 수정 완료 }
+    delete:
+      tags: [메모]
+      summary: 폴더 삭제
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 삭제 완료 }
+
+  # ════════════════════════════════════════════════════════════
+  #  알림
+  # ════════════════════════════════════════════════════════════
+  /api/notifications:
+    get:
+      tags: [알림]
+      summary: 인앱 알림 목록
+      parameters:
+        - { name: unreadOnly, in: query, schema: { type: boolean } }
+        - { name: page,       in: query, schema: { type: integer, default: 1 } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:        { type: string, format: uuid }
+                    type:      { type: string }
+                    message:   { type: string }
+                    isRead:    { type: boolean }
+                    createdAt: { type: string, format: date-time }
+    delete:
+      tags: [알림]
+      summary: 알림 전체 삭제
+      responses:
+        '200': { description: 삭제 완료 }
+
+  /api/notifications/read:
+    put:
+      tags: [알림]
+      summary: 알림 읽음 처리 (전체 또는 선택)
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids: { type: array, items: { type: string, format: uuid }, description: '빈 배열이면 전체' }
+      responses:
+        '200': { description: 읽음 처리 완료 }
+
+  /api/push/vapid-key:
+    get:
+      tags: [알림]
+      summary: Web Push VAPID 공개키 조회
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  publicKey: { type: string }
+
+  /api/push/subscribe:
+    post:
+      tags: [알림]
+      summary: Web Push 구독 등록
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [subscription]
+              properties:
+                subscription: { type: object, description: 'PushSubscription 객체' }
+      responses:
+        '200': { description: 구독 등록 완료 }
+
+  /api/push/unsubscribe:
+    post:
+      tags: [알림]
+      summary: Web Push 구독 해제
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                endpoint: { type: string }
+      responses:
+        '200': { description: 구독 해제 완료 }
+
+  # ════════════════════════════════════════════════════════════
+  #  검색
+  # ════════════════════════════════════════════════════════════
+  /api/search:
+    get:
+      tags: [검색]
+      summary: 통합 검색 (사용자 · 메시지 · 파일)
+      parameters:
+        - { name: q,    in: query, required: true, schema: { type: string } }
+        - { name: type, in: query, schema: { type: string, enum: [all, user, message, file], default: all } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  users:    { type: array }
+                  messages: { type: array }
+                  files:    { type: array }
+
+  # ════════════════════════════════════════════════════════════
+  #  조직
+  # ════════════════════════════════════════════════════════════
+  /api/org/members:
+    get:
+      tags: [조직]
+      summary: 조직도 멤버 목록
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/User' }
+    post:
+      tags: [조직]
+      summary: 조직 멤버 초대 요청
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [targetUserId]
+              properties:
+                targetUserId: { type: string, format: uuid }
+      responses:
+        '200': { description: 초대 완료 }
+
+  /api/org/requests/{id}:
+    delete:
+      tags: [조직]
+      summary: 조직 초대 요청 취소
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 취소 완료 }
+
+  /api/org/members/{userId}:
+    delete:
+      tags: [조직]
+      summary: 조직 멤버 제거
+      parameters:
+        - { name: userId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 제거 완료 }
+
+  # ════════════════════════════════════════════════════════════
+  #  차단
+  # ════════════════════════════════════════════════════════════
+  /api/blocks:
+    get:
+      tags: [차단]
+      summary: 차단 목록
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/User' }
+    post:
+      tags: [차단]
+      summary: 사용자 차단
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [targetUserId]
+              properties:
+                targetUserId: { type: string, format: uuid }
+      responses:
+        '200': { description: 차단 완료 }
+
+  /api/blocks/{userId}:
+    delete:
+      tags: [차단]
+      summary: 차단 해제
+      parameters:
+        - { name: userId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 차단 해제 완료 }
+
+  # ════════════════════════════════════════════════════════════
+  #  녹취
+  # ════════════════════════════════════════════════════════════
+  /api/recordings/upload:
+    post:
+      tags: [녹취]
+      summary: 음성 녹취 파일 업로드
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:   { type: string, format: binary }
+                roomId: { type: string, format: uuid }
+                title:  { type: string }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:  { type: string, format: uuid }
+                  url: { type: string }
+
+  /api/recordings:
+    get:
+      tags: [녹취]
+      summary: 녹취 목록 (내가 관련된 방)
+      parameters:
+        - { name: roomId, in: query, schema: { type: string, format: uuid } }
+        - { name: page,   in: query, schema: { type: integer, default: 1 } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:        { type: string, format: uuid }
+                    title:     { type: string }
+                    roomId:    { type: string, format: uuid }
+                    duration:  { type: integer, description: '초' }
+                    fileSize:  { type: integer }
+                    expiresAt: { type: string, format: date-time }
+                    createdAt: { type: string, format: date-time }
+
+  /api/recordings/my:
+    get:
+      tags: [녹취]
+      summary: 내가 업로드한 녹취 목록
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+
+  /api/recordings/{id}/download:
+    get:
+      tags: [녹취]
+      summary: 녹취 파일 다운로드
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: '파일 스트림 (audio/*)' }
+        '403': { description: 권한 없음 }
+        '410': { description: 만료된 녹취 }
+
+  /api/recordings/{id}:
+    delete:
+      tags: [녹취]
+      summary: 녹취 삭제
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 삭제 완료 }
+
+  # ════════════════════════════════════════════════════════════
+  #  내부 API
+  # ════════════════════════════════════════════════════════════
+  /api/internal/erp-alert:
+    post:
+      tags: [내부]
+      summary: ERP 알림 발송 (서버 내부 호출 전용)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tenantId: { type: string, format: uuid }
+                message:  { type: string }
+                type:     { type: string }
+      responses:
+        '200': { description: 발송 완료 }
+
+  # ════════════════════════════════════════════════════════════
+  #  관리자 — 대시보드 / 통계
+  # ════════════════════════════════════════════════════════════
+  /api/admin/login:
+    post:
+      tags: [어드민]
+      summary: 관리자 로그인
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:    { type: string, format: email }
+                password: { type: string }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token: { type: string }
+                  user:  { $ref: '#/components/schemas/User' }
+
+  /api/admin/dashboard:
+    get:
+      tags: [어드민]
+      summary: 대시보드 통계
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  totalUsers:    { type: integer }
+                  activeUsers:   { type: integer }
+                  totalTenants:  { type: integer }
+                  totalMessages: { type: integer }
+                  todayLogins:   { type: integer }
+
+  /api/admin/stats:
+    get:
+      tags: [어드민]
+      summary: 상세 통계
+      responses:
+        '200': { description: 통계 데이터 }
+
+  /api/admin/system-resources:
+    get:
+      tags: [어드민]
+      summary: 시스템 리소스 현황 (CPU / 메모리 / 디스크)
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  cpu:    { type: number, description: 'CPU 사용률 (%)' }
+                  memory: { type: object }
+                  disk:   { type: object }
+
+  /api/admin/disk-stats:
+    get:
+      tags: [어드민]
+      summary: 디스크 사용량 상세
+      responses:
+        '200': { description: 디스크 통계 }
+
+  # ── 관리자 — 테넌트 ─────────────────────────────────────────
+  /api/admin/tenants:
+    get:
+      tags: [어드민]
+      summary: 전체 테넌트 목록
+      responses:
+        '200': { description: 테넌트 목록 }
+    post:
+      tags: [어드민]
+      summary: 테넌트 생성
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tenantName]
+              properties:
+                tenantName: { type: string }
+                tenantType: { type: integer }
+      responses:
+        '201': { description: 생성 완료 }
+
+  /api/admin/tenants/{id}/toggle:
+    put:
+      tags: [어드민]
+      summary: 테넌트 활성/비활성 전환
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 상태 변경 완료 }
+
+  /api/admin/tenants/{id}:
+    put:
+      tags: [어드민]
+      summary: 테넌트 정보 수정
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tenantName: { type: string }
+                memberType: { type: integer }
+      responses:
+        '200': { description: 수정 완료 }
+
+  # ── 관리자 — 사용자 ─────────────────────────────────────────
+  /api/admin/users:
+    get:
+      tags: [어드민]
+      summary: 전체 사용자 목록
+      parameters:
+        - { name: tenantId,   in: query, schema: { type: string, format: uuid } }
+        - { name: search,     in: query, schema: { type: string } }
+        - { name: isActive,   in: query, schema: { type: boolean } }
+        - { name: isApproved, in: query, schema: { type: boolean } }
+        - { name: page,       in: query, schema: { type: integer, default: 1 } }
+      responses:
+        '200': { description: 사용자 목록 }
+
+  /api/admin/users/{id}/approve:
+    put:
+      tags: [어드민]
+      summary: 사용자 승인
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 승인 완료' }
+
+  /api/admin/users/{id}/visible:
+    put:
+      tags: [어드민]
+      summary: 사용자 노출 여부 변경
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 변경 완료 }
+
+  /api/admin/users/{id}/external-visible:
+    put:
+      tags: [어드민]
+      summary: 외부 노출 여부 변경
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 변경 완료 }
+
+  /api/admin/users/{id}:
+    delete:
+      tags: [어드민]
+      summary: 사용자 삭제
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 삭제 완료 }
+
+  /api/admin/users/{id}/withdrawal/reject:
+    put:
+      tags: [어드민]
+      summary: 탈퇴 신청 거절
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 거절 완료 }
+
+  /api/admin/users/{id}/clear-fail:
+    put:
+      tags: [어드민]
+      summary: 로그인 실패 횟수 초기화
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 초기화 완료 }
+
+  /api/admin/users/{id}/unlock:
+    put:
+      tags: [어드민]
+      summary: 계정 잠금 해제
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 잠금 해제 완료 }
+
+  /api/admin/users/{id}/reset-pw:
+    put:
+      tags: [어드민]
+      summary: 비밀번호 초기화 (임시 비밀번호 발급)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tempPassword: { type: string }
+
+  # ── 관리자 — 가입 신청 ──────────────────────────────────────
+  /api/admin/applications:
+    get:
+      tags: [어드민]
+      summary: 가입 신청 목록
+      responses:
+        '200': { description: 신청 목록 }
+
+  /api/admin/applications/{id}/approve:
+    put:
+      tags: [어드민]
+      summary: 가입 신청 승인
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 승인 완료 }
+
+  /api/admin/applications/{id}/reject:
+    put:
+      tags: [어드민]
+      summary: 가입 신청 거절
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 거절 완료 }
+
+  # ── 관리자 — 조직 요청 ──────────────────────────────────────
+  /api/admin/org-requests:
+    get:
+      tags: [어드민]
+      summary: 조직 초대 요청 목록
+      responses:
+        '200': { description: 요청 목록 }
+
+  /api/admin/org-requests/{id}/approve:
+    put:
+      tags: [어드민]
+      summary: 조직 초대 승인
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 승인 완료 }
+
+  # ── 관리자 — ERP 동기화 ─────────────────────────────────────
+  /api/admin/erp-status:
+    get:
+      tags: [어드민]
+      summary: ERP 연동 상태
+      responses:
+        '200': { description: ERP 연동 현황 }
+
+  /api/admin/erp-sync/run:
+    post:
+      tags: [어드민]
+      summary: ERP 전체 동기화 즉시 실행
+      responses:
+        '200': { description: 동기화 시작 }
+
+  /api/admin/erp-sync/run/tenant:
+    post:
+      tags: [어드민]
+      summary: 특정 테넌트 ERP 동기화
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tenantId]
+              properties:
+                tenantId: { type: string, format: uuid }
+      responses:
+        '200': { description: 동기화 시작 }
+
+  /api/admin/erp-sync/run/empno:
+    post:
+      tags: [어드민]
+      summary: 특정 사원번호 ERP 동기화
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [empNo]
+              properties:
+                empNo: { type: string }
+      responses:
+        '200': { description: 동기화 시작 }
+
+  /api/admin/erp-sync/run/userid:
+    post:
+      tags: [어드민]
+      summary: 특정 사용자 ERP 동기화
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId]
+              properties:
+                userId: { type: string, format: uuid }
+      responses:
+        '200': { description: 동기화 시작 }
+
+  /api/admin/erp-sync-logs:
+    get:
+      tags: [어드민]
+      summary: ERP 동기화 로그
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+      responses:
+        '200': { description: 동기화 로그 목록 }
+    delete:
+      tags: [어드민]
+      summary: ERP 동기화 로그 전체 삭제
+      responses:
+        '200': { description: 삭제 완료 }
+
+  /api/admin/erp-sync-errors:
+    get:
+      tags: [어드민]
+      summary: ERP 동기화 오류 목록
+      responses:
+        '200': { description: 오류 목록 }
+
+  # ── 관리자 — 접근 정책 ──────────────────────────────────────
+  /api/admin/access-policies:
+    get:
+      tags: [어드민]
+      summary: 멤버 유형별 접근 정책 조회
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    senderType:   { type: integer }
+                    receiverType: { type: integer }
+                    allowChat:    { type: boolean }
+                    allowNote:    { type: boolean }
+                    allowFile:    { type: boolean }
+    put:
+      tags: [어드민]
+      summary: 접근 정책 저장
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                type: object
+                properties:
+                  senderType:   { type: integer }
+                  receiverType: { type: integer }
+                  allowChat:    { type: boolean }
+                  allowNote:    { type: boolean }
+                  allowFile:    { type: boolean }
+      responses:
+        '200': { description: 저장 완료 }
+
+  # ── 관리자 — 알림톡 ─────────────────────────────────────────
+  /api/admin/alimtalk/templates:
+    get:
+      tags: [어드민]
+      summary: 알림톡 템플릿 목록
+      responses:
+        '200': { description: 템플릿 목록 }
+
+  /api/admin/alimtalk/templates/{id}:
+    put:
+      tags: [어드민]
+      summary: 알림톡 템플릿 수정
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 수정 완료 }
+
+  /api/admin/alimtalk/templates/{id}/status:
+    patch:
+      tags: [어드민]
+      summary: 알림톡 템플릿 활성/비활성 전환
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [active]
+              properties:
+                active: { type: boolean }
+      responses:
+        '200': { description: 상태 변경 완료 }
+
+  /api/admin/alimtalk/logs:
+    get:
+      tags: [어드민]
+      summary: 알림톡 발송 로그
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+      responses:
+        '200': { description: 발송 로그 목록 }
+
+  /api/admin/alimtalk/send:
+    post:
+      tags: [어드민]
+      summary: 알림톡 즉시 발송
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [templateId, targetIds]
+              properties:
+                templateId: { type: string, format: uuid }
+                targetIds:  { type: array, items: { type: string, format: uuid } }
+                variables:  { type: object }
+      responses:
+        '200': { description: 발송 완료 }
+
+  /api/admin/alimtalk/schedule:
+    post:
+      tags: [어드민]
+      summary: 알림톡 예약 발송
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [templateId, targetIds, scheduledAt]
+              properties:
+                templateId:  { type: string, format: uuid }
+                targetIds:   { type: array, items: { type: string, format: uuid } }
+                scheduledAt: { type: string, format: date-time }
+                variables:   { type: object }
+      responses:
+        '200': { description: 예약 완료 }
+
+  /api/admin/alimtalk/schedules:
+    get:
+      tags: [어드민]
+      summary: 예약 발송 목록
+      responses:
+        '200': { description: 예약 목록 }
+
+  /api/admin/alimtalk/schedules/{id}:
+    delete:
+      tags: [어드민]
+      summary: 예약 발송 취소
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 취소 완료 }
+
+  /api/admin/alimtalk/bot-profile:
+    get:
+      tags: [어드민]
+      summary: 알림봇 프로필 조회
+      responses:
+        '200': { description: 봇 프로필 }
+    put:
+      tags: [어드민]
+      summary: 알림봇 프로필 수정
+      responses:
+        '200': { description: 수정 완료 }
+
+  # ── 관리자 — 로그 ──────────────────────────────────────────
+  /api/admin/error-logs:
+    get:
+      tags: [어드민]
+      summary: 서버 에러 로그
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+      responses:
+        '200': { description: 에러 로그 목록 }
+
+  /api/admin/backup-logs:
+    get:
+      tags: [어드민]
+      summary: 백업 로그
+      responses:
+        '200': { description: 백업 로그 목록 }
+    delete:
+      tags: [어드민]
+      summary: 백업 로그 전체 삭제
+      responses:
+        '200': { description: 삭제 완료 }
+
+  /api/admin/backup/run:
+    post:
+      tags: [어드민]
+      summary: 수동 백업 즉시 실행
+      responses:
+        '200': { description: 백업 시작 }
+
+  # ── 관리자 — 녹취 ──────────────────────────────────────────
+  /api/admin/recordings:
+    get:
+      tags: [어드민]
+      summary: 전체 녹취 목록 (관리자)
+      parameters:
+        - { name: tenantId, in: query, schema: { type: string, format: uuid } }
+        - { name: userId,   in: query, schema: { type: string, format: uuid } }
+        - { name: page,     in: query, schema: { type: integer, default: 1 } }
+      responses:
+        '200': { description: 녹취 목록 }
+
+  /api/admin/recordings/disk:
+    get:
+      tags: [어드민]
+      summary: 녹취 디스크 사용량
+      responses:
+        '200': { description: 디스크 사용량 }
+
+  /api/admin/recordings/{id}/expires:
+    put:
+      tags: [어드민]
+      summary: 녹취 만료일 변경
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expiresAt]
+              properties:
+                expiresAt: { type: string, format: date-time }
+      responses:
+        '200': { description: 변경 완료 }
+
+  /api/admin/recordings/{id}/download:
+    get:
+      tags: [어드민]
+      summary: 녹취 파일 다운로드 (관리자)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: '파일 스트림' }
+
+  /api/admin/recordings/{id}:
+    delete:
+      tags: [어드민]
+      summary: 녹취 강제 삭제 (관리자)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 삭제 완료 }

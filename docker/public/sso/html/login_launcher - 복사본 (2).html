@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>assetTalk 연결 중...</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Segoe UI', 'Malgun Gothic', sans-serif;
+      background: linear-gradient(135deg, #f0f4fb 0%, #e6edf7 100%);
+      display: flex; justify-content: center; align-items: center;
+      min-height: 100vh; color: #152d4a;
+      overflow: hidden;
+    }
+    body.state-success { background: linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%); }
+    body.state-error   { background: linear-gradient(135deg, #fef2f2 0%, #fee2e2 100%); }
+    body { transition: background 0.4s ease; }
+
+    .bg-deco { position: fixed; inset: 0; pointer-events: none; z-index: 0; }
+    .bg-deco::before {
+      content: ''; position: absolute; top: -120px; left: -60px;
+      width: 520px; height: 520px; border-radius: 50%;
+      background: rgba(36,85,164,0.08); filter: blur(100px);
+      animation: float 8s ease-in-out infinite;
+    }
+    .bg-deco::after {
+      content: ''; position: absolute; bottom: -100px; right: -60px;
+      width: 440px; height: 440px; border-radius: 50%;
+      background: rgba(27,53,87,0.06); filter: blur(100px);
+      animation: float 8s ease-in-out infinite;
+      animation-delay: -4s;
+    }
+    @keyframes float {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-20px); }
+    }
+
+    .card {
+      position: relative; z-index: 1; background: transparent;
+      padding: 40px 36px; width: 100%; max-width: 360px;
+      text-align: center;
+    }
+
+    /* 원형 진행 + 중앙 로고 */
+    .progress-wrap {
+      position: relative; width: 140px; height: 140px;
+      margin: 0 auto 24px;
+    }
+    .progress-ring {
+      position: absolute; inset: 0;
+      transform: rotate(-90deg);
+    }
+    .progress-ring circle {
+      fill: none; stroke-width: 4; stroke-linecap: round;
+    }
+    .progress-ring .track { stroke: rgba(36,85,164,0.12); }
+    .progress-ring .fill  { stroke: #2455a4; }
+
+    /* 로딩 상태 — 회전 애니메이션 */
+    .state-loading .progress-ring .fill {
+      stroke-dasharray: 85 339;
+      transform-origin: 70px 70px;
+      animation: spin 1.4s linear infinite;
+    }
+    @keyframes spin {
+      from { transform: rotate(-90deg); }
+      to   { transform: rotate(270deg); }
+    }
+
+    /* 성공 상태 — 초록 풀 링 */
+    .state-success .progress-ring .track { stroke: rgba(34,197,94,0.18); }
+    .state-success .progress-ring .fill  { stroke: #22c55e; stroke-dasharray: 339 339; }
+
+    /* 오류 상태 — 빨강 풀 링 */
+    .state-error .progress-ring .track { stroke: rgba(220,38,38,0.18); }
+    .state-error .progress-ring .fill  { stroke: #dc2626; stroke-dasharray: 339 339; }
+
+    /* 중앙 콘텐츠 */
+    .progress-center {
+      position: absolute; top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      width: 100px; height: 100px;
+      display: flex; align-items: center; justify-content: center;
+      /* [FIX 2026-04-24] 흰 박스 제거 — 로고 자체가 원형이므로 배경 불필요 */
+    }
+    .progress-center img {
+      width: 100px; height: 100px;
+      display: block;
+      border-radius: 50%;
+      filter: drop-shadow(0 4px 12px rgba(36,85,164,0.18));
+    }
+    /* [FIX 2026-04-24] 성공/오류도 흰 박스 제거 — 원형 배경에 흰 아이콘 표시 */
+    .state-success .progress-center,
+    .state-error   .progress-center {
+      width: 100px; height: 100px;
+      border-radius: 50%;
+    }
+    .state-success .progress-center {
+      background: linear-gradient(135deg, #22c55e 0%, #16a34a 100%);
+      filter: drop-shadow(0 4px 12px rgba(34,197,94,0.35));
+    }
+    .state-error .progress-center {
+      background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+      filter: drop-shadow(0 4px 12px rgba(220,38,38,0.35));
+    }
+    /* 아이콘 크기 확대 및 색상 흰색 */
+    .progress-center .icon-success svg,
+    .progress-center .icon-error svg { stroke: #fff; }
+    .progress-center .icon-success,
+    .progress-center .icon-error { display: none; }
+    .state-success .progress-center img { display: none; }
+    .state-success .progress-center .icon-success { display: block; }
+    .state-error .progress-center img { display: none; }
+    .state-error .progress-center .icon-error { display: block; }
+
+    /* 텍스트 */
+    .status-title {
+      font-size: 16px; font-weight: 600; color: #152d4a;
+      margin-bottom: 6px;
+    }
+    .state-success .status-title { color: #065f46; }
+    .state-error .status-title   { color: #991b1b; }
+
+    .status-sub {
+      font-size: 13px; color: #6b7a99; line-height: 1.7;
+    }
+    .state-success .status-sub { color: #059669; }
+    .state-error .status-sub { color: #7f1d1d; }
+
+    .error-msg-box {
+      background: rgba(255,255,255,0.7);
+      border-radius: 10px; padding: 12px 14px;
+      font-size: 12.5px; color: #7f1d1d;
+      margin: 12px 0 16px; line-height: 1.65;
+      border: 0.5px solid rgba(220,38,38,0.2);
+    }
+
+    .btn {
+      display: inline-block; padding: 11px 28px;
+      border: none; border-radius: 10px; cursor: pointer;
+      font-size: 13px; font-weight: 600; font-family: inherit;
+      transition: transform 0.1s, box-shadow 0.15s;
+    }
+    .btn:hover { box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
+    .btn:active { transform: scale(0.98); }
+    .btn-error {
+      background: #dc2626; color: #fff;
+      box-shadow: 0 2px 6px rgba(220,38,38,0.3);
+    }
+    .btn-error:hover { background: #b91c1c; }
+
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body class="state-loading">
+<div class="bg-deco"></div>
+
+<div class="card">
+
+  <!-- 원형 진행 + 중앙 로고 -->
+  <div class="progress-wrap">
+    <svg class="progress-ring" width="140" height="140" viewBox="0 0 140 140">
+      <circle class="track" cx="70" cy="70" r="54"/>
+      <circle class="fill"  cx="70" cy="70" r="54"/>
+    </svg>
+    <div class="progress-center">
+      <img src="assetalk_circle.png" alt="assetTalk" />
+      <svg class="icon-success" width="56" height="56" viewBox="0 0 24 24" fill="none"
+        stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="20 6 9 17 4 12"/>
+      </svg>
+      <svg class="icon-error" width="56" height="56" viewBox="0 0 24 24" fill="none"
+        stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+        <circle cx="12" cy="12" r="10" fill="none"/>
+        <line x1="12" y1="7" x2="12" y2="13"/>
+        <line x1="12" y1="17" x2="12.01" y2="17"/>
+      </svg>
+    </div>
+  </div>
+
+  <!-- 로딩 영역 -->
+  <div id="area-loading">
+    <div class="status-title">assetTalk 연결 중</div>
+    <div class="status-sub">ERP 계정으로 자동 로그인 중입니다.</div>
+  </div>
+
+  <!-- 성공 영역 -->
+  <div id="area-success" class="hidden">
+    <div class="status-title">연결 완료</div>
+    <div class="status-sub">assetTalk으로 이동합니다...</div>
+  </div>
+
+  <!-- 오류 영역 -->
+  <div id="area-error" class="hidden">
+    <div class="status-title">로그인 실패</div>
+    <div id="error-msg" class="error-msg-box"></div>
+    <button class="btn btn-error" onclick="closeWindow()">닫기</button>
+  </div>
+
+</div>
+
+<script>
+  // [FIX 2026-06-07] 런처가 서빙되는 출처(scheme+host+port)를 그대로 사용.
+  //   런처는 talk 서버(:50443 /talk/sso/html/)가 직접 서빙하므로 location.origin 이 곧 talk 출처.
+  //   기존 :443 고정값은 출처가 갈라져 SSO 쿠키/리다이렉트가 어긋났음.
+  const TALK_BASE = location.origin
+  let talkUrl = ''
+  let data = null
+  let _initCalled = false
+  let _erpReturnUrl = ''
+
+  // ═══════════════════════════════════════════════════
+  //  화면 상태 전환
+  // ═══════════════════════════════════════════════════
+  function setState(state) {
+    document.body.className = 'state-' + state
+    document.getElementById('area-loading').classList.toggle('hidden', state !== 'loading')
+    document.getElementById('area-success').classList.toggle('hidden', state !== 'success')
+    document.getElementById('area-error').classList.toggle('hidden', state !== 'error')
+  }
+
+  function showError(msg) {
+    document.getElementById('error-msg').textContent = msg
+    setState('error')
+  }
+
+  function closeWindow() {
+    try { window.close() } catch(_) {}
+    setTimeout(() => {
+      try { history.back() } catch(_) {}
+    }, 100)
+  }
+
+  // ═══════════════════════════════════════════════════
+  //  기존 인증 정보 완전 정리
+  //  [NEW 2026-04-24] 쿠키/스토리지 사전 클린업
+  // ═══════════════════════════════════════════════════
+  function clearPriorAuth() {
+    // [FIX 2026-06-07] SSO 접속 = 완전 클린 슬레이트.
+    //   기존 assetTalk 세션이 남아 있으면 모두 초기화한 뒤 새로 접속해야 한다.
+    // 1) localStorage/sessionStorage — 'at_' 로 시작하는 모든 키 제거 (잔여 키까지 완전 정리)
+    try {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i)
+        if (k && k.indexOf('at_') === 0) localStorage.removeItem(k)
+      }
+    } catch(_) {}
+    try {
+      for (let i = sessionStorage.length - 1; i >= 0; i--) {
+        const k = sessionStorage.key(i)
+        if (k && k.indexOf('at_') === 0) sessionStorage.removeItem(k)
+      }
+    } catch(_) {}
+
+    // 2) 비-httpOnly 쿠키 제거 (httpOnly at_session 은 JS로 못 지우므로 서버 /api/logout 로 별도 삭제)
+    const CLEAR_COOKIES = ['at_token', 'at_user', 'connect.sid', '_csrf']
+    CLEAR_COOKIES.forEach(name => {
+      document.cookie = name + '=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/;'
+      document.cookie = name + '=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/talk;'
+      try {
+        const host = location.hostname
+        document.cookie = name + '=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/; domain=' + host + ';'
+      } catch(_) {}
+    })
+  }
+
+  // [FIX 2026-06-07] 서버 세션(httpOnly at_session) 완전 초기화 — SSO 전에 호출.
+  //   JS는 httpOnly 쿠키를 못 지우므로, 남아있는 이전 사용자 세션을 서버에 명시적으로 만료시킨다.
+  async function serverLogout() {
+    try {
+      await fetch(TALK_BASE + '/talk/api/logout', { method: 'POST', credentials: 'include' })
+    } catch(_) { /* 네트워크 오류는 무시 — 어차피 SSO 응답이 at_session 을 새로 덮어씀 */ }
+  }
+
+  // ═══════════════════════════════════════════════════
+  //  초기화 — SSO 로그인 플로우
+  // ═══════════════════════════════════════════════════
+  async function init() {
+    if (_initCalled) return
+    _initCalled = true
+
+    const params = new URLSearchParams(location.search)
+    const token = params.get('token')
+    const redirectUrl = params.get('redirect_url') || '/talk/chat'
+    _erpReturnUrl = params.get('erp_url') || document.referrer || ''
+
+    if (!token) {
+      return showError('SSO 토큰 정보가 없습니다. ERP에서 다시 로그인해 주세요.')
+    }
+
+    // [FIX] SSO 전 기존 세션 완전 초기화 — 클라이언트 스토리지 + 서버 httpOnly 쿠키
+    clearPriorAuth()
+    await serverLogout()
+
+    const apiUrl = TALK_BASE + '/talk/api/sso/login'
+
+    let res, resData
+    try {
+      res = await fetch(apiUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token }),
+        credentials: 'include',
+      })
+    } catch (err) {
+      return showError('서버에 연결할 수 없습니다. 네트워크 상태를 확인하거나 잠시 후 다시 시도해 주세요.')
+    }
+
+    try {
+      resData = await res.json()
+    } catch (err) {
+      const statusMsg = res.status === 502
+        ? '서버가 일시적으로 응답하지 않습니다. 잠시 후 다시 시도해 주세요.'
+        : '서버 응답을 처리할 수 없습니다. (HTTP ' + res.status + ')'
+      return showError(statusMsg)
+    }
+
+    if (!res.ok) {
+      const errMsg = (res.status === 401 && resData?.error?.includes('유효하지 않은'))
+        ? 'SSO 토큰이 이미 사용되었거나 만료되었습니다. ERP에서 다시 로그인해 주세요.'
+        : (resData?.error || '로그인 실패 (' + res.status + ')')
+      return showError(errMsg)
+    }
+
+    data = resData
+    talkUrl = TALK_BASE + redirectUrl
+    openTalk()
+  }
+
+  // ═══════════════════════════════════════════════════
+  //  assetTalk 이동
+  // ═══════════════════════════════════════════════════
+  async function openTalk() {
+    // [FIX 2026-04-30 v28] 토큰/유저 검증 강화 + 저장 순서 보장
+    //   증상: SSO 직후 /talk/chat 빈 화면 (간혹)
+    //   원인: data.user 가 누락/부분이거나 'undefined' 문자열로 저장되면
+    //         새 페이지 store 가 user=null 로 초기화 → ChatPage init 차단
+    //   수정: 토큰만이라도 정상이면 저장하고, user 누락 시 명시적 에러 처리.
+    //         그리고 user 가 정상이면 user 먼저, token 나중에 (store 가 token 으로 트리거되므로)
+
+    // ① user 검증 — id 가 있어야 정상
+    if (!data?.user?.id) {
+      console.error('[sso] user 객체 누락', data)
+      // 쿠키 폴백으로 한 번 더 시도
+      try {
+        const r = await fetch(TALK_BASE + '/talk/api/auth/cookie', { credentials: 'include' })
+        if (r.ok) {
+          const d = await r.json()
+          if (d?.user?.id) {
+            data = data || {}
+            data.token = d.token || data?.token
+            data.user = d.user
+          }
+        }
+      } catch(_) {}
+
+      if (!data?.user?.id) {
+        return showError('SSO 응답에 사용자 정보가 누락되었습니다. 다시 시도해 주세요.')
+      }
+    }
+
+    // ② token 검증
+    if (!data?.token) {
+      return showError('SSO 응답에 토큰이 누락되었습니다. 다시 시도해 주세요.')
+    }
+
+    // ③ 순서대로 저장 — user 먼저, 그 다음 token (store 의 storage 리스너가 token 으로 trigger)
+    try {
+      localStorage.setItem('at_user', JSON.stringify(data.user))
+    } catch(e) {
+      console.error('[sso] at_user 저장 실패', e)
+      return showError('인증 정보 저장에 실패했습니다.')
+    }
+    try {
+      localStorage.setItem('at_token', data.token)
+      sessionStorage.setItem('at_token_s', data.token)
+    } catch(e) {
+      console.error('[sso] at_token 저장 실패', e)
+      return showError('인증 정보 저장에 실패했습니다.')
+    }
+
+    // ④ 검증 — 실제로 저장됐는지 readback
+    const verifyToken = localStorage.getItem('at_token')
+    const verifyUser  = localStorage.getItem('at_user')
+    if (!verifyToken || !verifyUser || verifyUser === 'null' || verifyUser === 'undefined') {
+      console.error('[sso] localStorage readback 실패', { verifyToken: !!verifyToken, verifyUser })
+      return showError('인증 정보 검증에 실패했습니다. 다시 시도해 주세요.')
+    }
+
+    // 성공 상태 표시 후 이동
+    setState('success')
+    setTimeout(() => { location.replace(talkUrl) }, 400)
+  }
+
+  // 즉시 실행
+  init()
+</script>
+</body>
+</html>
