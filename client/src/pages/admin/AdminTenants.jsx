@@ -4,8 +4,9 @@
 // - 수정 모달: 이름/회원구분/협업노출/활성상태 일괄 편집
 
 import { useEffect, useState } from 'react'
-import { Search, RefreshCw, Eye, EyeOff, Plus, X, Check, Save, ChevronRight, Pencil } from 'lucide-react'
+import { Search, RefreshCw, Eye, EyeOff, Plus, X, Check, Save, ChevronRight, Pencil, UserCog } from 'lucide-react'
 import { adminAPI } from '../../api/adminApi'
+import TenantAdminsModal from './TenantAdminsModal'   // [NEW 2026-11-24] 톡 담당자 지정
 
 // 모달 열림 동안 배경 스크롤 잠금 (다른 영역 비활성 효과)
 function useLockScroll() {
@@ -363,12 +364,16 @@ export default function AdminTenants() {
   const [detail, setDetail]   = useState(null)  // 상세/관리 팝업 대상
   const [saving, setSaving]   = useState(null)
   const [toast, setToast]     = useState('')
+  const [adminCounts, setAdminCounts] = useState({})     // [NEW 2026-11-24] { tenantUUID: 담당자 수 }
+  const [adminsFor, setAdminsFor]     = useState(null)   // 담당자 지정 팝업 대상
 
   const notify = msg => { setToast(msg); setTimeout(() => setToast(''), 2500) }
 
+  const loadAdminCounts = () => adminAPI.tenantAdminCounts().then(setAdminCounts).catch(() => {})
   const load = () => {
     setLoading(true)
     adminAPI.tenants().then(setTenants).finally(() => setLoading(false))
+    loadAdminCounts()
   }
   useEffect(() => { load() }, [])
 
@@ -505,7 +510,7 @@ export default function AdminTenants() {
           <table style={{ width:'100%', borderCollapse:'collapse', fontSize:12 }}>
             <thead>
               <tr style={{ background:'rgba(255,255,255,0.03)', borderBottom:'0.5px solid rgba(255,255,255,0.08)' }}>
-                {['코드','회원사명','회원구분','회원수','대기','협업 노출','상태',''].map((h,i) => (
+                {['코드','회원사명','회원구분','회원수','대기','협업 노출','톡 담당자','상태',''].map((h,i) => (
                   <th key={i} style={{ padding:'10px 14px', textAlign:'left',
                     fontSize:10, fontWeight:500, color:'#4a5a7a', whiteSpace:'nowrap' }}>{h}</th>
                 ))}
@@ -553,6 +558,18 @@ export default function AdminTenants() {
                       : <span style={{ display:'inline-flex', alignItems:'center', gap:4, fontSize:10, color:'#4a5a7a' }}><EyeOff size={11}/> 숨김</span>}
                   </td>
 
+                  {/* [NEW 2026-11-24] 톡 담당자 — ERP 회원사만 지정 가능 */}
+                  <td style={{ padding:'10px 14px' }}>
+                    {Number(t.tenant_type ?? t.member_type) === 1 ? (
+                      <button onClick={e => { e.stopPropagation(); setAdminsFor(t) }}
+                        style={{ display:'inline-flex', alignItems:'center', gap:4, padding:'3px 8px', borderRadius:6,
+                          border:'0.5px solid rgba(96,165,250,0.3)', background:'rgba(96,165,250,0.08)',
+                          color: adminCounts[t.id] ? '#60a5fa' : '#fbbf24', fontSize:10, fontWeight:600, cursor:'pointer' }}>
+                        <UserCog size={11} /> {adminCounts[t.id] ? `${adminCounts[t.id]}명` : '미지정'}
+                      </button>
+                    ) : <span style={{ color:'#4a5a7a' }}>—</span>}
+                  </td>
+
                   {/* 상태 */}
                   <td style={{ padding:'10px 14px' }}><Badge active={t.is_active} /></td>
 
@@ -577,6 +594,13 @@ export default function AdminTenants() {
         <TenantDetailModal tenant={detail} saving={saving===detail.id}
           onClose={() => setDetail(null)}
           onSave={saveTenant} />
+      )}
+
+      {/* [NEW 2026-11-24] 톡 담당자 지정 팝업 */}
+      {adminsFor && (
+        <TenantAdminsModal tenant={adminsFor}
+          onClose={() => setAdminsFor(null)}
+          onChanged={loadAdminCounts} />
       )}
 
       {/* 수정/등록 모달 (등록 팝업 재활용) */}

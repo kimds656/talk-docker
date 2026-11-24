@@ -75,6 +75,12 @@ export const adminAPI = {
   errorLogs:        (limit=50)           => adminHttp.get(`/admin/error-logs?limit=${limit}`),
   erpStatus:        ()                   => adminHttp.get('/admin/erp-status'),
   setTenantVisible: (id, val)            => adminHttp.put(`/admin/tenants/${id}`, { is_external_visible: val }),
+  // [NEW 2026-11-24] 고객사(ERP 회원사) 톡 담당자 지정
+  tenantAdminCounts:     ()                    => adminHttp.get('/admin/tenant-admins'),
+  tenantAdmins:          (tenantId)            => adminHttp.get(`/admin/tenant-admins/${tenantId}`),
+  tenantAdminCandidates: (tenantId, q = '')    => adminHttp.get(`/admin/tenant-admins/${tenantId}/candidates`, { params: { q } }),
+  grantTenantAdmin:      (tenantId, userId)    => adminHttp.post(`/admin/tenant-admins/${tenantId}`, { userId }),
+  revokeTenantAdmin:     (tenantId, userId)    => adminHttp.delete(`/admin/tenant-admins/${tenantId}/${userId}`),
   setUserVisible:   (id, val)            => adminHttp.put(`/admin/users/${id}/visible`, { is_external_visible: val }),
   toggleExternal:   (id, visible)        => adminHttp.put(`/admin/users/${id}/visible`, { is_external_visible: visible }),
   setNotifySender:  (id, val)            => adminHttp.put(`/admin/users/${id}/notify-sender`, { is_notify_sender: val }),

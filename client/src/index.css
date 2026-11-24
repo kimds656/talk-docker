@@ -964,6 +964,14 @@ html, body, #root {
 body { overscroll-behavior: none; -webkit-overflow-scrolling: touch; -webkit-font-smoothing: antialiased; }
 * { -webkit-tap-highlight-color: transparent; }
 button, a { -webkit-user-select: none; user-select: none; }
+/* [FIX 2026-11-24] 말풍선 본문의 링크는 선택·복사 가능해야 한다.
+   위 규칙(a 선택 금지) 때문에 드래그 선택 시 URL 만 빠지고 복사됐다.
+   데스크톱(정밀 포인터)만 — 모바일은 길게 누르기 메뉴의 '복사'를 쓰고, 스와이프 중 선택 방지 정책 유지.
+   링크 드래그(-webkit-user-drag)를 끄면 링크 위에서 시작한 드래그도 텍스트 선택이 된다. */
+@media (hover: hover) and (pointer: fine) {
+  .at-msg-text, .at-msg-text a { -webkit-user-select: text; user-select: text; }
+  .at-msg-text a { -webkit-user-drag: none; }
+}
 
 ::-webkit-scrollbar       { width: 4px; height: 4px; }
 ::-webkit-scrollbar-track { background: transparent; }

@@ -14327,6 +14327,20 @@ app.post('/api/sendmsg', async (req, res) => {
 })
 
 
+// ── [NEW 2026-11-24] 고객사(ERP 회원사) 관리자 화면 API ──────────
+//   /api/tenant-admin/*            : 고객사 담당자 (비밀번호 재확인 세션)
+//   /api/admin/tenant-admins/*     : 시스템 관리자 — 담당자 지정/해제
+//   상세 정책은 server/lib/tenant-admin.js 머리 주석 참조.
+{
+  const _taDeps = {
+    app, query, pool, auth, adminAuth, log, jwt, bcrypt, JWT_SECRET, MAX_FAIL,
+    wss, WebSocket, invalidateAuthCache, userDisplayName, uploadsDir, insertUserNotification,
+  }
+  const _ta = require('./lib/tenant-admin')(_taDeps)
+  // [NEW 2026-11-24] 퇴사자 업무 이력 열람(신청→다른 담당자 승인→7일) + 회사별 옵션
+  require('./lib/tenant-history')(_taDeps, _ta)
+}
+
 // ── 자체 알림톡 수신함 REST API ────────────────────────────────
 // GET /api/notifications — 내 알림 목록
 app.get('/api/notifications', auth, async (req, res) => {

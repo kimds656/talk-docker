@@ -73,6 +73,34 @@ function renderMsgHtml(content, searchQ) {
   return html
 }
 
+// ── [NEW 2026-11-24] 텍스트 클립보드 복사 (공통) ──────────────
+//   navigator.clipboard 는 https(보안 컨텍스트)에서만 존재한다. 내부 IP(http) 접속에서는
+//   undefined 라 기존 우클릭 '복사'가 아무 일도 하지 않았다 → textarea + execCommand 폴백.
+//   **굵게** 마크다운 기호는 빼고 복사한다(말풍선에 보이는 그대로).
+function copyPlainText(raw) {
+  const text = String(raw || '').replace(/\*\*(.+?)\*\*/g, '$1')
+  const toast = (ok) => window.dispatchEvent(new CustomEvent('at:toast',
+    { detail: ok ? { msg: '메시지가 복사되었습니다', type: 'success' }
+                 : { msg: '복사하지 못했습니다', type: 'error' } }))
+  const fallback = () => {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.setAttribute('readonly', '')
+    ta.style.cssText = 'position:fixed;top:-1000px;left:-1000px;opacity:0;'
+    document.body.appendChild(ta)
+    ta.select()
+    let ok = false
+    try { ok = document.execCommand('copy') } catch {}
+    document.body.removeChild(ta)
+    toast(ok)
+  }
+  if (navigator.clipboard?.writeText && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(() => toast(true)).catch(fallback)
+  } else {
+    fallback()
+  }
+}
+
 // ── 날짜+시간 포맷 헬퍼 ──────────────────────────────────
 // 메시지 옆 시간: 오전/오후 HH:MM
 function fmtSmart(dt) {
@@ -5865,6 +5893,7 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
                       return (
                         <div style={{ position:'relative', display:'inline-block', maxWidth:'100%' }}>
                           <div
+                            className="at-msg-text"   /* [FIX 2026-11-24] 링크 포함 드래그 선택·복사 허용 (index.css) */
                             onClick={(e) => {
                               // [FIX 2026-05-08 v6 Phase 2] >>강의입장<< 링크 클릭 위임
                               //   dangerouslySetInnerHTML 내의 <a class="at-lecture-link"> 클릭 → 강의 입장
@@ -5958,6 +5987,23 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
                             <polyline points="15 17 20 12 15 7"/><path d="M4 18v-2a4 4 0 0 1 4-4h12"/>
                           </svg>
                         </button>
+                        {/* [NEW 2026-11-24] 복사 — 텍스트 메시지 (내/상대 말풍선 공통) */}
+                        {!msg.isDeleted && (msg.type || msg.msg_type) === 'text' && (
+                          <button title="복사"
+                            onClick={e => { e.stopPropagation(); copyPlainText(msg.content) }}
+                            style={{ width:28, height:28, borderRadius:'50%',
+                              border:'0.5px solid #d1d5db', background:'#ffffff',
+                              display:'flex', alignItems:'center', justifyContent:'center',
+                              cursor:'pointer', padding:0, color:'#374151',
+                              transition:'background-color .12s, border-color .12s, color .12s' }}
+                            onMouseEnter={ev=>{ev.currentTarget.style.background='#eff6ff';ev.currentTarget.style.borderColor='#93c5fd';ev.currentTarget.style.color='#2563eb'}}
+                            onMouseLeave={ev=>{ev.currentTarget.style.background='#ffffff';ev.currentTarget.style.borderColor='#d1d5db';ev.currentTarget.style.color='#374151'}}>
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                              <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                            </svg>
+                          </button>
+                        )}
                         {/* [REMOVED 2026-04-26] 다운로드 — 이미지/파일 풍선 우측 상단 오버레이로 이동 */}
                         {isMine && (
                           <button title="삭제"
@@ -6799,22 +6845,8 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
             {longPressMenu.isText && (
               <button
                 onClick={() => {
-                  const text = longPressMenu.msg?.content || longPressMenu.msg?.body || ''
-                  try {
-                    navigator.clipboard.writeText(text).then(() => {
-                      window.dispatchEvent(new CustomEvent('at:toast',
-                        {detail:{msg:'메시지가 복사되었습니다', type:'success'}}))
-                    }).catch(() => {
-                      // fallback for older browsers
-                      const ta = document.createElement('textarea')
-                      ta.value = text
-                      document.body.appendChild(ta); ta.select()
-                      try { document.execCommand('copy') } catch {}
-                      document.body.removeChild(ta)
-                      window.dispatchEvent(new CustomEvent('at:toast',
-                        {detail:{msg:'메시지가 복사되었습니다', type:'success'}}))
-                    })
-                  } catch {}
+                  // [FIX 2026-11-24] 공통 헬퍼 — http(내부 IP) 접속에서도 복사되도록 폴백 포함
+                  copyPlainText(longPressMenu.msg?.content || longPressMenu.msg?.body || '')
                   setLongPressMenu(null)
                 }}
                 style={{ display:'flex', alignItems:'center', gap:11, width:'100%',

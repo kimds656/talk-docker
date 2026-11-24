@@ -5,12 +5,32 @@
 // 항목: 사용자 카드 / 환경설정 / 로그아웃 / 종료
 // 작성일: 2026-04-27
 
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
-  Settings, LogOut, XCircle,
+  Settings, LogOut, XCircle, ShieldCheck,
 } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
 import useStore from '../../store/useStore'
 import MobileSheet from './MobileSheet'
+import { tenantAdminAPI } from '../../api/tenantAdminApi'
+
+// [NEW 2026-11-24] 고객사 톡 담당자 여부 — 메뉴 열 때마다 호출하지 않도록 1분 캐시
+let _taCache = { userId: null, at: 0, value: false }
+function useIsTenantAdmin(open, user) {
+  const [isTa, setIsTa] = useState(_taCache.userId === user?.id ? _taCache.value : false)
+  useEffect(() => {
+    if (!open || !user?.id) return
+    const mt = user.memberType ?? user.member_type
+    if (mt !== undefined && Number(mt) !== 1) { setIsTa(false); return }   // ERP 회원사만 대상
+    if (_taCache.userId === user.id && Date.now() - _taCache.at < 60000) { setIsTa(_taCache.value); return }
+    let alive = true
+    tenantAdminAPI.me()
+      .then(r => { _taCache = { userId: user.id, at: Date.now(), value: !!r?.isTenantAdmin }; if (alive) setIsTa(_taCache.value) })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [open, user?.id])
+  return isTa
+}
 
 // ── 메뉴 아이템 ──
 function MenuItem({ icon: Icon, label, sub, onClick, danger, highlight, big }) {
@@ -65,6 +85,8 @@ export default function ProfileMenuPopup({
 }) {
   const popupRef = useRef(null)
   const user = useStore(s => s.user)
+  const navigate = useNavigate()
+  const isTenantAdmin = useIsTenantAdmin(open, user)
 
   // 외부 클릭 / Esc — 데스크톱 팝업 전용
   useEffect(() => {
@@ -160,6 +182,20 @@ export default function ProfileMenuPopup({
 
   const menuList = (
     <>
+      {/* [NEW 2026-11-24] 고객사 톡 담당자 전용 — 웹은 새 탭(채팅 유지), 앱은 같은 화면 */}
+      {isTenantAdmin && (
+        <MenuItem
+          big={big}
+          icon={ShieldCheck}
+          label="관리자 화면"
+          sub="톡 담당자"
+          onClick={() => {
+            onClose?.()
+            if (isCapacitor) navigate('/tenant-admin')
+            else window.open('/talk/tenant-admin', '_blank', 'noopener')
+          }}
+        />
+      )}
       <MenuItem
         big={big}
         icon={Settings}

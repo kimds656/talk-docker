@@ -17,6 +17,7 @@ import FindPwPage     from './pages/FindPwPage'
 import ChatPage       from './pages/ChatPage'
 import AdminPage      from './pages/AdminPage'
 import AdminLoginPage from './pages/AdminLoginPage'
+import TenantAdminPage from './pages/TenantAdminPage'   // [NEW 2026-11-24] 고객사 관리자 화면
 import InvitePage     from './pages/InvitePage'
 import RoomJoinPage   from './pages/RoomJoinPage'
 import { FloatingTray } from './components/ui/FloatingPanel'
@@ -187,7 +188,8 @@ export default function App() {
   useEffect(() => {
     // 관리자 페이지는 별도 토큰 체계 → 건너뜀
     const path = (typeof window !== 'undefined' ? window.location.pathname : '') || ''
-    if (path.includes('/admin')) { setBooting(false); return }
+    //   [2026-11-24] /tenant-admin 은 일반 로그인 세션 기반이므로 예외(쿠키 복원 필요)
+    if (path.includes('/admin') && !path.includes('/tenant-admin')) { setBooting(false); return }
 
     // 이미 토큰 보유(스토어 또는 localStorage)면 쿠키 조회 불필요 → 즉시 진행
     const hasToken = storeToken
@@ -225,6 +227,8 @@ export default function App() {
           <Route path="/chat/r/:roomId" element={<PrivateRoute><ErrorBoundary><ChatPage /></ErrorBoundary></PrivateRoute>} />
           <Route path="/admin/login" element={<AdminLoginRoute><AdminLoginPage /></AdminLoginRoute>} />
           <Route path="/admin"       element={<AdminRoute><AdminPage /></AdminRoute>} />
+          {/* [NEW 2026-11-24] 고객사(ERP 회원사) 관리자 — 일반 로그인 + 비밀번호 재확인 */}
+          <Route path="/tenant-admin" element={<PrivateRoute><ErrorBoundary><TenantAdminPage /></ErrorBoundary></PrivateRoute>} />
           <Route path="/invite/:token" element={<InvitePage />} />
           <Route path="/room/:roomId" element={<PrivateRoute><RoomJoinPage /></PrivateRoute>} />
           <Route path="*"            element={<Navigate to="/login" replace />} />
