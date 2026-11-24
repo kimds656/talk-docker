@@ -14194,7 +14194,11 @@ app.post('/api/sendmsg', async (req, res) => {
   const email     = String(req.body?.email || '').trim().toLowerCase()
   const title     = String(req.body?.title || '').trim()
   const body      = String(req.body?.body  || '').trim()
-  const fromEmail = String(req.body?.fromEmail || 'erp@k-fs.co.kr').trim().toLowerCase()
+  // [FIX 2026-11-17] ERP 측이 '@' 빠진 오타 이메일(erp.k-fs.co.kr)로 호출 → 별도 'ERP알림' 계정/방이 생성되던 문제.
+  //   오타 이메일은 정식 ERP 계정으로 보정한다. (기존 ERP알림 데이터는 migration/20261117_erp_sender_merge 로 이관)
+  const FROM_EMAIL_ALIAS = { 'erp.k-fs.co.kr': 'erp@k-fs.co.kr' }
+  const _fromRaw  = String(req.body?.fromEmail || 'erp@k-fs.co.kr').trim().toLowerCase()
+  const fromEmail = FROM_EMAIL_ALIAS[_fromRaw] || _fromRaw
   const fromName  = String(req.body?.fromName || '').trim()
   const linkUrl   = String(req.body?.link || req.body?.linkUrl || '').trim()
   const linkLabel = String(req.body?.linkLabel || '바로가기').trim()
