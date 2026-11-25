@@ -702,7 +702,7 @@ async function loadAuthUser(userId) {
   try {
     const { rows } = await query(
       `SELECT u.id, u.is_active, u.is_admin, u.tenant_id, u.token_epoch,
-              u.alias_seq, u.username,
+              u.alias_seq, u.username, u.access_expires_at,
               t.member_type, t.tenant_name
          FROM users u JOIN tenants t ON t.id = u.tenant_id
         WHERE u.id = $1 LIMIT 1`, [userId]
@@ -723,6 +723,12 @@ async function loadAuthUser(userId) {
 
 /** 관리자 화면에서 사용자 정보를 변경한 직후 호출 → 30초 대기 없이 즉시 반영 */
 function invalidateAuthCache(userId) { _authCache.delete(userId) }
+
+/** [NEW 2026-11-24] 비회원(member_type=9) 사용 기한 경과 여부 — access_expires_at NULL 이면 제한 없음 */
+function isGuestExpired(row) {
+  return !!row && Number(row.member_type) === 9 && !!row.access_expires_at
+    && new Date(row.access_expires_at) <= new Date()
+}
 
 /** 토큰 폐기 여부 판정 — te 클레임이 없는 구 토큰은 0 으로 간주(하위호환) */
 function isTokenRevoked(decoded, row) {
@@ -755,6 +761,11 @@ function auth(req, res, next) {
     if (isTokenRevoked(decoded, row)) {
       log.warn(`[auth] 폐기된 토큰 차단: user=${decoded.id} te=${decoded.te || 0} db=${row.token_epoch || 0}`)
       return res.status(401).json({ error: '세션이 만료되었습니다. 다시 로그인해주세요.' })
+    }
+    // [NEW 2026-11-24] 비회원 사용 기한 경과 → 접속 불가 (NULL = 제한 없음)
+    if (isGuestExpired(row)) {
+      log.warn(`[auth] 비회원 사용 기한 경과: ${decoded.id}`)
+      return res.status(401).json({ error: '비회원 사용 기간이 만료되었습니다.', code: 'guest_expired' })
     }
 
     // 권한/소속은 항상 DB 값 우선 (토큰 페이로드 고착 방지)
@@ -3269,7 +3280,11 @@ app.get('/api/rooms', auth, async (req, res) => {
               )) AS is_blocked,
               -- [NEW 2026-07-12] 내 멤버십 기준 알림/즐겨찾기 (채팅방 관리·정렬용)
               COALESCE(rm.notify_muted, FALSE) AS muted,
-              COALESCE(rm.favorite,     FALSE) AS favorite
+              COALESCE(rm.favorite,     FALSE) AS favorite,
+              -- [NEW 2026-11-24] 협력 관계 해제 사용 제한 — 'room'(방 전체) / 'self'(그룹방에서 나만) / NULL
+              (SELECT CASE WHEN BOOL_OR(rr.scope = 'room') THEN 'room'
+                           WHEN BOOL_OR(rr.external_user_id = $1) THEN 'self' END
+                 FROM room_restrictions rr WHERE rr.room_id = r.id AND rr.released_at IS NULL) AS restriction
        FROM rooms r JOIN room_members rm ON rm.room_id=r.id
        WHERE rm.user_id=$1
          -- [NEW 2026-07-12] 비활성(active=FALSE) 방은 목록에서 숨김.
@@ -3291,6 +3306,7 @@ app.get('/api/rooms', auth, async (req, res) => {
       isBotRoom: r.is_bot_room === true,
       muted:     r.muted === true,        // [NEW 2026-07-12] 방 알림 끄기
       favorite:  r.favorite === true,     // [NEW 2026-07-12] 채팅방 즐겨찾기
+      restriction: r.restriction || null, // [NEW 2026-11-24] 협력 관계 해제 사용 제한
     })));
   } catch (e) { log.error('[rooms]', e); res.status(500).json({ error:'서버 오류' }); }
 });
@@ -5877,6 +5893,9 @@ app.post('/api/external-invite/:token/join', async (req, res) => {
   const u = userInfo[0]
   const realMemberType = Number(u.member_type) || (isPartnerAccount ? 2 : 9)
 
+  // [NEW 2026-11-24] 비회원 사용 기한 — 링크 유효시간만큼 '입장 시점부터' (server/lib/tenant-partners.js)
+  if (realMemberType === 9 && _taPartners) await _taPartners.setGuestExpiry(userId, inv)
+
   // [v3 2026-04-28] 가입 즉시 채팅방 입장 처리
   //   사양: 1회성 게스트는 초대받은 채팅방에 즉시 입장
   //   파트너도 동일 — invitee 가 화면에서 바로 대화 시작 가능해야 함
@@ -8274,6 +8293,9 @@ async function insertSystemMsg(roomId, actorId, actorName, eventType, extra = {}
     // [신규] 1:1 → 그룹 전환
     converted_to_group:(d) => `${d.targetName}님이 참여해 그룹 채팅으로 전환됐습니다`,
     joined:            (d) => `${d.targetName}님이 참여했습니다`,
+    // [NEW 2026-11-24] 협력 관계 해제에 따른 대화방 사용 제한 / 해제 (server/lib/tenant-partners.js)
+    restricted:           (d) => d.text,
+    restriction_released: (d) => d.text,
   }
   const fn = contentMap[eventType]
   if (!fn) return null
@@ -8552,6 +8574,13 @@ wss.on('connection', (ws, req, cookieToken) => {
     if (!cookieToken) return
     try {
       const d = jwt.verify(cookieToken, JWT_SECRET)
+      // [NEW 2026-11-24] 쿠키 자동 인증도 비회원 사용 기한을 확인한다 (이 경로는 그동안 검사 없이 통과했다)
+      const _ckRow = await loadAuthUser(d.id)
+      if (isGuestExpired(_ckRow)) {
+        ws.send(JSON.stringify({ type:'force_logout', reason:'사용 기간이 종료되어 더 이상 이용할 수 없습니다.' }))
+        try { ws.close() } catch {}
+        return
+      }
       const dispName = userDisplayName(d.username, d.aliasSeq || 0)
       sessions.set(ws, {
         userId:d.id, username:d.username, displayName:dispName,
@@ -8704,6 +8733,13 @@ wss.on('connection', (ws, req, cookieToken) => {
           if (_authRow && isTokenRevoked(d, _authRow)) {
             log.warn(`[WS] 인증 거부(폐기된 토큰): ${d.id}`)
             ws.send(JSON.stringify({ type:'force_logout', reason:'다시 로그인해주세요.' }))
+            try { ws.close() } catch {}
+            return
+          }
+          // [NEW 2026-11-24] 비회원 사용 기한 경과
+          if (isGuestExpired(_authRow)) {
+            log.warn(`[WS] 인증 거부(비회원 기한 경과): ${d.id}`)
+            ws.send(JSON.stringify({ type:'force_logout', reason:'사용 기간이 종료되어 더 이상 이용할 수 없습니다.' }))
             try { ws.close() } catch {}
             return
           }
@@ -8877,6 +8913,16 @@ wss.on('connection', (ws, req, cookieToken) => {
           'SELECT 1 FROM room_members WHERE room_id=$1 AND user_id=$2', [data.roomId, sess.userId]
         );
         if (!member.length) return;
+
+        // [NEW 2026-11-24] 협력 관계 해제로 사용 제한된 방 / 비회원 사용 기한 경과 → 저장·전송 안 함
+        //   (웹·앱 공통 — 기존 'message_blocked' 이벤트로 발신자에게만 사유 안내)
+        if (_taPartners) {
+          const _blk = await _taPartners.sendBlockReason(data.roomId, sess.userId)
+          if (_blk) {
+            ws.send(JSON.stringify({ type: 'message_blocked', roomId: data.roomId, reason: _blk }))
+            return
+          }
+        }
 
         // [NEW] system_request: pre_request 배너 버튼 → B에게 요청 알림만 발송 (메시지 저장 안 함)
         if (data.msgType === 'system_request') {
@@ -14328,6 +14374,8 @@ app.post('/api/sendmsg', async (req, res) => {
 
 
 // ── [NEW 2026-11-24] 고객사(ERP 회원사) 관리자 화면 API ──────────
+//   _taPartners: WS 메시지 전송 가드 · 비회원 가입 시 기한 설정에서 참조 (기동 후 호출되므로 여기서 대입)
+let _taPartners = null
 //   /api/tenant-admin/*            : 고객사 담당자 (비밀번호 재확인 세션)
 //   /api/admin/tenant-admins/*     : 시스템 관리자 — 담당자 지정/해제
 //   상세 정책은 server/lib/tenant-admin.js 머리 주석 참조.
@@ -14339,6 +14387,8 @@ app.post('/api/sendmsg', async (req, res) => {
   const _ta = require('./lib/tenant-admin')(_taDeps)
   // [NEW 2026-11-24] 퇴사자 업무 이력 열람(신청→다른 담당자 승인→7일) + 회사별 옵션
   require('./lib/tenant-history')(_taDeps, _ta)
+  // [NEW 2026-11-24] 협력사(파트너·비회원) 연결 해제 → 대화방 사용 제한 · 비회원 사용 기한 · 시스템 관리자 허용/제한
+  _taPartners = require('./lib/tenant-partners')({ ..._taDeps, insertSystemMsg, sendToUser }, _ta)
 }
 
 // ── 자체 알림톡 수신함 REST API ────────────────────────────────

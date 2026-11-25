@@ -591,6 +591,20 @@ export default function useWebSocket() {
         break
       }
 
+      case 'room_restriction': {
+        // [NEW 2026-11-24] 협력 관계 해제 → 대화방 사용 제한 / 해제 (restriction: 'room' | 'self' | null)
+        //   입력창 비활성 여부는 ChatFloatingWindow 의 liveRoom.restriction 으로 판단한다.
+        useStore.setState(s => ({
+          rooms: (s.rooms||[]).map(r =>
+            r.id === data.roomId ? { ...r, restriction: data.restriction || null } : r
+          ),
+          openWindows: (s.openWindows||[]).map(w =>
+            w.id === data.roomId ? { ...w, room: { ...w.room, restriction: data.restriction || null } } : w
+          ),
+        }))
+        break
+      }
+
       case 'room_status_changed': {
         // [FIX] 거절자 B 화면 room status 동기화
         useStore.setState(s => ({

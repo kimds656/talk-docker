@@ -33,6 +33,30 @@ CREATE INDEX IF NOT EXISTS idx_thr_tenant ON tenant_history_requests(tenant_id, 
 CREATE UNIQUE INDEX IF NOT EXISTS thr_pending_uk
   ON tenant_history_requests(tenant_id, target_user_id, requester_id) WHERE status = 'pending';
 
+-- [2026-11-24] 4단계: 1 열람 요청 → 2 승인 처리 → 3 열람 → 4 열람 종료(수동 manual / 기간 만료 expired)
+ALTER TABLE tenant_history_requests ADD COLUMN IF NOT EXISTS started_at TIMESTAMPTZ;   -- 최초 열람(방 열기) 시각
+ALTER TABLE tenant_history_requests ADD COLUMN IF NOT EXISTS ended_at   TIMESTAMPTZ;
+ALTER TABLE tenant_history_requests ADD COLUMN IF NOT EXISTS ended_by   UUID REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE tenant_history_requests ADD COLUMN IF NOT EXISTS end_reason TEXT;           -- manual | expired
+ALTER TABLE tenant_history_requests DROP CONSTRAINT IF EXISTS tenant_history_requests_status_check;
+ALTER TABLE tenant_history_requests ADD CONSTRAINT tenant_history_requests_status_check
+  CHECK (status IN ('pending','approved','rejected','cancelled','ended'));
+
+-- 열람 이벤트 이력 — 요청·승인·반려·취소·열람 시작·방 열기·검색(키워드·결과 수)·다운로드·종료·만료
+CREATE TABLE IF NOT EXISTS tenant_history_events (
+  id          BIGSERIAL   PRIMARY KEY,
+  request_id  UUID        NOT NULL REFERENCES tenant_history_requests(id) ON DELETE CASCADE,
+  tenant_id   UUID        NOT NULL,
+  actor_id    UUID,
+  event       TEXT        NOT NULL,
+  room_id     UUID,
+  keyword     TEXT,
+  detail      JSONB,
+  ip          TEXT,
+  at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_the_req ON tenant_history_events(request_id, at);
+
 CREATE TABLE IF NOT EXISTS tenant_admin_settings (
   tenant_id                  UUID        PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE,
   history_notify_participants BOOLEAN    NOT NULL DEFAULT FALSE,   -- 옵션: 열람 시 재직 동료 알림

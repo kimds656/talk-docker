@@ -53,6 +53,32 @@ module.exports = function registerTenantHistory(deps, ta) {
         expires_at     TIMESTAMPTZ,
         created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW())`)
       await query(`CREATE INDEX IF NOT EXISTS idx_thr_tenant ON tenant_history_requests(tenant_id, created_at DESC)`)
+      // [2026-11-24] 4단계(요청→승인→열람→열람종료) — 열람 시작/종료 시각, 종료 사유(manual|expired)
+      await query(`ALTER TABLE tenant_history_requests ADD COLUMN IF NOT EXISTS started_at TIMESTAMPTZ`)
+      await query(`ALTER TABLE tenant_history_requests ADD COLUMN IF NOT EXISTS ended_at   TIMESTAMPTZ`)
+      await query(`ALTER TABLE tenant_history_requests ADD COLUMN IF NOT EXISTS ended_by   UUID REFERENCES users(id) ON DELETE SET NULL`)
+      await query(`ALTER TABLE tenant_history_requests ADD COLUMN IF NOT EXISTS end_reason TEXT`)
+      const { rows: ck } = await query(
+        `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint
+          WHERE conrelid = 'tenant_history_requests'::regclass AND conname = 'tenant_history_requests_status_check'`)
+      if (!ck.length || !ck[0].def.includes('ended')) {
+        await query(`ALTER TABLE tenant_history_requests DROP CONSTRAINT IF EXISTS tenant_history_requests_status_check`)
+        await query(`ALTER TABLE tenant_history_requests ADD CONSTRAINT tenant_history_requests_status_check
+                       CHECK (status IN ('pending','approved','rejected','cancelled','ended'))`)
+      }
+      // 열람 이벤트 이력 — 요청·승인·열람(방 열기)·검색 키워드·다운로드·종료를 모두 남긴다
+      await query(`CREATE TABLE IF NOT EXISTS tenant_history_events (
+        id          BIGSERIAL   PRIMARY KEY,
+        request_id  UUID        NOT NULL REFERENCES tenant_history_requests(id) ON DELETE CASCADE,
+        tenant_id   UUID        NOT NULL,
+        actor_id    UUID,
+        event       TEXT        NOT NULL,   -- request|approve|reject|cancel|view_start|room_open|search|download|end|expire
+        room_id     UUID,
+        keyword     TEXT,
+        detail      JSONB,
+        ip          TEXT,
+        at          TIMESTAMPTZ NOT NULL DEFAULT NOW())`)
+      await query(`CREATE INDEX IF NOT EXISTS idx_the_req ON tenant_history_events(request_id, at)`)
       await query(`CREATE UNIQUE INDEX IF NOT EXISTS thr_pending_uk
                      ON tenant_history_requests(tenant_id, target_user_id, requester_id) WHERE status = 'pending'`)
       await query(`CREATE TABLE IF NOT EXISTS tenant_admin_settings (
@@ -78,6 +104,25 @@ module.exports = function registerTenantHistory(deps, ta) {
   })()
 
   // ── 헬퍼 ────────────────────────────────────────────────────
+  async function logEvent(db, { requestId, tenantId, actorId = null, event, roomId = null, keyword = null, detail = null, ip = null }) {
+    await db.query(
+      `INSERT INTO tenant_history_events (request_id, tenant_id, actor_id, event, room_id, keyword, detail, ip)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [requestId, tenantId, actorId, event, roomId, keyword, detail ? JSON.stringify(detail) : null, ip])
+  }
+
+  // 열람 기간이 지난 승인 건 → '열람 종료(기간 만료)' 로 확정 (조회 시점에 정리)
+  async function expireDue(tenantId) {
+    const { rows } = await query(
+      `UPDATE tenant_history_requests SET status = 'ended', ended_at = expires_at, end_reason = 'expired'
+        WHERE tenant_id = $1 AND status = 'approved' AND expires_at <= NOW()
+      RETURNING id, expires_at`, [tenantId])
+    for (const r of rows) {
+      await logEvent({ query }, { requestId: r.id, tenantId, event: 'expire', detail: { at: r.expires_at } }).catch(() => {})
+      await audit({ query }, { tenantId, actorKind: 'system', action: 'history.expire', detail: { requestId: r.id } }).catch(() => {})
+    }
+  }
+
   async function getSettings(tenantId) {
     const { rows } = await query(
       `SELECT history_notify_participants, retention_years FROM tenant_admin_settings WHERE tenant_id=$1`, [tenantId])
@@ -97,9 +142,11 @@ module.exports = function registerTenantHistory(deps, ta) {
 
   // 열람 가능 여부 — 승인 + 미만료 + 신청자 본인 + 대상이 여전히 퇴사(비활성)·우리 회사 소속
   async function requireViewable(req, res) {
+    await expireDue(req.ta.tenantId)
     const r = await loadRequest(req.ta.tenantId, req.params.id)
     if (!r) { res.status(404).json({ error: '신청을 찾을 수 없습니다' }); return null }
     if (r.requester_id !== req.ta.userId) { res.status(403).json({ error: '신청한 담당자만 열람할 수 있습니다' }); return null }
+    if (r.status === 'ended') { res.status(403).json({ error: '열람이 종료된 신청입니다. 상세 내용을 볼 수 없습니다.', code: 'history_ended' }); return null }
     if (r.status !== 'approved') { res.status(403).json({ error: '승인된 신청이 아닙니다' }); return null }
     if (!r.expires_at || new Date(r.expires_at) <= new Date()) { res.status(403).json({ error: '열람 기간이 만료되었습니다' }); return null }
     if (r.t_active) { res.status(403).json({ error: '대상자가 재직(활성) 상태라 열람할 수 없습니다' }); return null }
@@ -184,43 +231,134 @@ module.exports = function registerTenantHistory(deps, ta) {
     } catch (e) { log.error('[history/candidates]', e.message); res.status(500).json({ error: '서버 오류' }) }
   })
 
-  // 신청 목록
+  // 신청 목록 — 단계(1 요청 · 2 승인 · 3 열람 · 4 열람 종료)와 각 시각, 이벤트 건수
   app.get('/api/tenant-admin/history/requests', tenantAdminAuth, async (req, res) => {
     try {
+      await expireDue(req.ta.tenantId)
       const { rows } = await query(
         `SELECT r.id, r.status, r.reason, r.created_at, r.decided_at, r.decision_note, r.expires_at,
+                r.started_at, r.ended_at, r.end_reason,
                 r.requester_id, r.approver_id, r.target_user_id,
                 t.username AS t_name, t.alias_seq AS t_alias, t.email AS t_email,
                 q.username AS q_name, q.alias_seq AS q_alias,
-                a.username AS a_name, a.alias_seq AS a_alias
+                a.username AS a_name, a.alias_seq AS a_alias,
+                (SELECT COUNT(DISTINCT e.room_id) FROM tenant_history_events e WHERE e.request_id = r.id AND e.event = 'room_open')::int AS rooms_viewed,
+                (SELECT COUNT(*) FROM tenant_history_events e WHERE e.request_id = r.id AND e.event = 'search')::int   AS searches,
+                (SELECT COUNT(*) FROM tenant_history_events e WHERE e.request_id = r.id AND e.event = 'download')::int AS downloads
            FROM tenant_history_requests r
            JOIN users t      ON t.id = r.target_user_id
            JOIN users q      ON q.id = r.requester_id
            LEFT JOIN users a ON a.id = r.approver_id
           WHERE r.tenant_id = $1
-          ORDER BY (r.status = 'pending') DESC, r.created_at DESC
+          ORDER BY (r.status IN ('pending','approved')) DESC, r.created_at DESC
           LIMIT 200`, [req.ta.tenantId])
-      const now = new Date()
       const { rows: ac } = await query(
         `SELECT COUNT(*)::int AS n FROM tenant_admins ta JOIN users u ON u.id = ta.user_id
           WHERE ta.tenant_id=$1 AND ta.revoked_at IS NULL AND u.is_active AND u.tenant_id = ta.tenant_id`, [req.ta.tenantId])
       res.json({
         adminCount: ac[0].n,
-        requests: rows.map(r => {
-          const expired = r.status === 'approved' && (!r.expires_at || new Date(r.expires_at) <= now)
-          return {
-            id: r.id, status: expired ? 'expired' : r.status, reason: r.reason,
-            createdAt: r.created_at, decidedAt: r.decided_at, decisionNote: r.decision_note, expiresAt: r.expires_at,
-            target: { id: r.target_user_id, name: userDisplayName(r.t_name, r.t_alias || 0), email: r.t_email },
-            requester: { id: r.requester_id, name: userDisplayName(r.q_name, r.q_alias || 0) },
-            approver: r.approver_id ? { id: r.approver_id, name: userDisplayName(r.a_name, r.a_alias || 0) } : null,
-            isMine: r.requester_id === req.ta.userId,
-            canDecide: r.status === 'pending' && r.requester_id !== req.ta.userId,
-            canView: !expired && r.status === 'approved' && r.requester_id === req.ta.userId,
-          }
-        }),
+        requests: rows.map(r => ({
+          id: r.id, status: r.status, reason: r.reason,
+          // 단계: 1 요청 · 2 승인 · 3 열람 · 4 열람 종료 (반려·취소는 2단계에서 멈춤)
+          step: r.status === 'pending' ? 1 : r.status === 'ended' ? 4 : r.status === 'approved' ? (r.started_at ? 3 : 2) : 2,
+          createdAt: r.created_at, decidedAt: r.decided_at, decisionNote: r.decision_note, expiresAt: r.expires_at,
+          startedAt: r.started_at, endedAt: r.ended_at, endReason: r.end_reason,
+          stats: { roomsViewed: r.rooms_viewed, searches: r.searches, downloads: r.downloads },
+          target: { id: r.target_user_id, name: userDisplayName(r.t_name, r.t_alias || 0), email: r.t_email },
+          requester: { id: r.requester_id, name: userDisplayName(r.q_name, r.q_alias || 0) },
+          approver: r.approver_id ? { id: r.approver_id, name: userDisplayName(r.a_name, r.a_alias || 0) } : null,
+          isMine: r.requester_id === req.ta.userId,
+          canDecide: r.status === 'pending' && r.requester_id !== req.ta.userId,
+          canView: r.status === 'approved' && r.requester_id === req.ta.userId,   // 열람 종료 후에는 상세 불가
+          canEnd: r.status === 'approved' && r.requester_id === req.ta.userId,
+        })),
       })
     } catch (e) { log.error('[history/requests]', e.message); res.status(500).json({ error: '서버 오류' }) }
+  })
+
+  // 열람 이벤트 이력 (담당자 누구나 조회 — 감사 목적)
+  app.get('/api/tenant-admin/history/requests/:id/events', tenantAdminAuth, async (req, res) => {
+    try {
+      const r = await loadRequest(req.ta.tenantId, req.params.id)
+      if (!r) return res.status(404).json({ error: '신청을 찾을 수 없습니다' })
+      const { rows } = await query(
+        `SELECT e.id, e.event, e.room_id, e.keyword, e.detail, e.ip, e.at, u.username, u.alias_seq,
+                rm.type AS room_type, rm.name AS room_name
+           FROM tenant_history_events e
+           LEFT JOIN users u  ON u.id = e.actor_id
+           LEFT JOIN rooms rm ON rm.id = e.room_id
+          WHERE e.request_id = $1 ORDER BY e.at, e.id`, [r.id])
+      res.json({
+        request: {
+          id: r.id, status: r.status, reason: r.reason, createdAt: r.created_at, decidedAt: r.decided_at,
+          startedAt: r.started_at, endedAt: r.ended_at, endReason: r.end_reason, expiresAt: r.expires_at,
+          target: { name: userDisplayName(r.t_name, r.t_alias || 0), email: r.t_email },
+        },
+        events: rows.map(e => ({
+          id: e.id, event: e.event, at: e.at, ip: e.ip, keyword: e.keyword, detail: e.detail,
+          actor: e.username ? userDisplayName(e.username, e.alias_seq || 0) : '시스템',
+          room: e.room_id ? (e.detail?.roomTitle || (e.room_type === 'group' ? e.room_name : '1:1 대화')) : null,
+        })),
+      })
+    } catch (e) { log.error('[history/events]', e.message); res.status(500).json({ error: '서버 오류' }) }
+  })
+
+  // 열람 종료 (신청자) — 종료 후에는 상세에 들어갈 수 없다
+  app.put('/api/tenant-admin/history/requests/:id/end', tenantAdminAuth, async (req, res) => {
+    const { tenantId, userId: actor, ip } = req.ta
+    const client = await pool.connect()
+    try {
+      await client.query('BEGIN')
+      const { rows } = await client.query(
+        `SELECT * FROM tenant_history_requests WHERE id=$1 AND tenant_id=$2 FOR UPDATE`,
+        [isUuid(req.params.id) ? req.params.id : null, tenantId])
+      const r = rows[0]
+      if (!r) { await client.query('ROLLBACK'); return res.status(404).json({ error: '신청을 찾을 수 없습니다' }) }
+      if (r.requester_id !== actor) { await client.query('ROLLBACK'); return res.status(403).json({ error: '신청한 담당자만 종료할 수 있습니다' }) }
+      if (r.status !== 'approved') { await client.query('ROLLBACK'); return res.status(409).json({ error: '열람 중인 신청이 아닙니다' }) }
+      await client.query(
+        `UPDATE tenant_history_requests SET status='ended', ended_at=NOW(), ended_by=$2, end_reason='manual' WHERE id=$1`, [r.id, actor])
+      await logEvent(client, { requestId: r.id, tenantId, actorId: actor, event: 'end', ip })
+      await audit(client, { tenantId, actorId: actor, action: 'history.end', targetId: r.target_user_id, detail: { requestId: r.id }, ip })
+      await client.query('COMMIT')
+      res.json({ ok: true })
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {})
+      log.error('[history/end]', e.message); res.status(500).json({ error: '서버 오류' })
+    } finally { client.release() }
+  })
+
+  // 키워드 검색 — 열람 가능한 방 · 구간 안에서만. 키워드와 결과 수를 이벤트로 남긴다
+  app.get('/api/tenant-admin/history/requests/:id/search', tenantAdminAuth, async (req, res) => {
+    try {
+      const r = await requireViewable(req, res); if (!r) return
+      const kw = String(req.query.q || '').trim()
+      if (kw.length < 2) return res.status(400).json({ error: '검색어를 2자 이상 입력하세요' })
+      if (kw.length > 100) return res.status(400).json({ error: '검색어가 너무 깁니다' })
+      const rooms = await listTargetRooms(req.ta.tenantId, r.target_user_id)
+      const results = []
+      for (const room of rooms) {
+        const w = await visibleWindow(room.id, r)
+        const { rows } = await query(
+          `SELECT id, sender_name, msg_type, content, file_name, created_at, sender_id
+             FROM messages
+            WHERE room_id=$1 AND NOT COALESCE(is_deleted,FALSE)
+              AND ($2::timestamptz IS NULL OR created_at >= $2)
+              AND ($3::timestamptz IS NULL OR created_at <= $3)
+              AND (content ILIKE '%' || $4 || '%' OR file_name ILIKE '%' || $4 || '%')
+            ORDER BY created_at DESC LIMIT 50`,
+          [room.id, w.from, w.to, kw.replace(/[%_\\]/g, (c) => '\\' + c)])
+        for (const m of rows) results.push({
+          roomId: room.id, roomTitle: room.title, scope: room.scope, type: room.type,
+          messageId: m.id, senderName: m.sender_name, isTarget: m.sender_id === r.target_user_id,
+          text: m.msg_type === 'text' || m.msg_type === 'system' ? m.content : (m.file_name || m.content), createdAt: m.created_at,
+        })
+      }
+      results.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+      await logEvent({ query }, { requestId: r.id, tenantId: req.ta.tenantId, actorId: req.ta.userId, event: 'search',
+                                  keyword: kw, detail: { results: results.length }, ip: req.ta.ip })
+      res.json({ keyword: kw, total: results.length, results: results.slice(0, 200) })
+    } catch (e) { log.error('[history/search]', e.message); res.status(500).json({ error: '서버 오류' }) }
   })
 
   // 신청
@@ -245,6 +383,7 @@ module.exports = function registerTenantHistory(deps, ta) {
            RETURNING id`, [tenantId, targetId, actor, reason])
         if (!rows.length) { await client.query('ROLLBACK'); return res.status(409).json({ error: '이미 대기 중인 신청이 있습니다' }) }
         await audit(client, { tenantId, actorId: actor, action: 'history.request', targetId, detail: { requestId: rows[0].id, reason }, ip })
+        await logEvent(client, { requestId: rows[0].id, tenantId, actorId: actor, event: 'request', detail: { reason }, ip })
         await client.query('COMMIT')
         res.json({ ok: true, id: rows[0].id })
       } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e } finally { client.release() }
@@ -282,6 +421,8 @@ module.exports = function registerTenantHistory(deps, ta) {
       }
       await audit(client, { tenantId, actorId: actor, action: `history.${kind}`, targetId: r.target_user_id,
                             detail: { requestId: r.id, ...(note ? { note } : {}) }, ip })
+      await logEvent(client, { requestId: r.id, tenantId, actorId: actor, event: kind,
+                               detail: kind === 'approve' ? { days: VIEW_DAYS, ...(note ? { note } : {}) } : (note ? { note } : null), ip })
       await client.query('COMMIT')
       res.json({ ok: true })
     } catch (e) {
@@ -385,6 +526,15 @@ module.exports = function registerTenantHistory(deps, ta) {
           }
         }
       }
+      // [2026-11-24] 열람 이벤트 — 방 열기(첫 페이지만) · 최초 열람 시각(열람 시작)
+      if (!before) {
+        const { rows: st } = await query(
+          `UPDATE tenant_history_requests SET started_at = NOW() WHERE id = $1 AND started_at IS NULL RETURNING started_at`, [r.id])
+        if (st.length) await logEvent({ query }, { requestId: r.id, tenantId: req.ta.tenantId, actorId: req.ta.userId, event: 'view_start', ip: req.ta.ip })
+        const roomTitle = (await listTargetRooms(req.ta.tenantId, r.target_user_id)).find(x => x.id === roomId)?.title || null
+        await logEvent({ query }, { requestId: r.id, tenantId: req.ta.tenantId, actorId: req.ta.userId, event: 'room_open',
+                                    roomId, detail: { roomTitle, messages: list.length }, ip: req.ta.ip })
+      }
       res.json({ messages: list, hasMore: rows.length >= limit, window: w })
     } catch (e) { log.error('[history/messages]', e.message); res.status(500).json({ error: '서버 오류' }) }
   })
@@ -411,6 +561,8 @@ module.exports = function registerTenantHistory(deps, ta) {
         return res.status(404).json({ error: '파일이 서버에 없습니다' })
       await audit({ query }, { tenantId: req.ta.tenantId, actorId: req.ta.userId, action: 'history.download',
                                targetId: m.id, detail: { requestId: r.id, roomId: m.room_id, fileName: m.file_name }, ip: req.ta.ip })
+      await logEvent({ query }, { requestId: r.id, tenantId: req.ta.tenantId, actorId: req.ta.userId, event: 'download',
+                                  roomId: m.room_id, detail: { fileName: m.file_name }, ip: req.ta.ip })
       res.download(abs, m.file_name || path.basename(abs))
     } catch (e) { log.error('[history/file]', e.message); if (!res.headersSent) res.status(500).json({ error: '서버 오류' }) }
   })

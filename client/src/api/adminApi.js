@@ -81,6 +81,11 @@ export const adminAPI = {
   tenantAdminCandidates: (tenantId, q = '')    => adminHttp.get(`/admin/tenant-admins/${tenantId}/candidates`, { params: { q } }),
   grantTenantAdmin:      (tenantId, userId)    => adminHttp.post(`/admin/tenant-admins/${tenantId}`, { userId }),
   revokeTenantAdmin:     (tenantId, userId)    => adminHttp.delete(`/admin/tenant-admins/${tenantId}/${userId}`),
+  // [NEW 2026-11-24] 협력사(파트너·비회원) 연결 · 대화방 사용 제한 — 허용 / 다시 제한 / 비회원 기한 연장
+  tenantPartners:        (tenantId)            => adminHttp.get(`/admin/tenant-partners/${tenantId}`),
+  allowPartner:          (tenantId, userId)    => adminHttp.post(`/admin/tenant-partners/${tenantId}/${userId}/allow`, {}),
+  restrictPartner:       (tenantId, userId)    => adminHttp.post(`/admin/tenant-partners/${tenantId}/${userId}/restrict`, {}),
+  extendGuest:           (tenantId, userId, days) => adminHttp.post(`/admin/tenant-partners/${tenantId}/${userId}/extend`, { days }),
   setUserVisible:   (id, val)            => adminHttp.put(`/admin/users/${id}/visible`, { is_external_visible: val }),
   toggleExternal:   (id, visible)        => adminHttp.put(`/admin/users/${id}/visible`, { is_external_visible: visible }),
   setNotifySender:  (id, val)            => adminHttp.put(`/admin/users/${id}/notify-sender`, { is_notify_sender: val }),

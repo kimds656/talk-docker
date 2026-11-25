@@ -283,9 +283,27 @@ module.exports = function registerTenantAdmin(deps) {
            ${from}
           ORDER BY u.is_active DESC, u.username ASC, u.email ASC
           LIMIT ${limit} OFFSET ${(page - 1) * limit}`, params)
+      // [NEW 2026-11-24] 사용자별 대화방 수 — 1:1 / 그룹 / 파트너(협력사·파트너·비회원 참여). 알림·시스템 계정 방 제외
+      const counts = {}
+      if (rows.length) {
+        const { rows: rc } = await query(
+          `SELECT rm.user_id,
+                  COUNT(*) FILTER (WHERE r.type = 'direct')::int AS direct,
+                  COUNT(*) FILTER (WHERE r.type = 'group')::int  AS grp,
+                  COUNT(*) FILTER (WHERE EXISTS (
+                    SELECT 1 FROM room_members p JOIN users pu ON pu.id = p.user_id JOIN tenants pt ON pt.id = pu.tenant_id
+                     WHERE p.room_id = r.id AND pt.member_type IN (2, 9)))::int AS partner
+             FROM room_members rm JOIN rooms r ON r.id = rm.room_id
+            WHERE rm.user_id = ANY($1::uuid[]) AND COALESCE(r.active, TRUE)
+              AND NOT EXISTS (SELECT 1 FROM room_members x JOIN users xu ON xu.id = x.user_id JOIN tenants xt ON xt.id = xu.tenant_id
+                               WHERE x.room_id = r.id AND (COALESCE(xu.is_notify_sender, FALSE) OR xt.member_type = 0))
+            GROUP BY rm.user_id`, [rows.map(r => r.id)])
+        for (const c of rc) counts[c.user_id] = { direct: c.direct, group: c.grp, partner: c.partner }
+      }
       res.json({
         total: cnt[0].n, page, limit,
         users: rows.map(r => ({
+          roomCounts: counts[r.id] || { direct: 0, group: 0, partner: 0 },
           id: r.id, name: nameOf(r), email: r.email, empNo: r.emp_no || null,
           erpRetired: r.retire_yn === 'Y',
           isActive: r.is_active, isLocked: r.is_locked, loginFailCount: r.login_fail_count,
@@ -450,47 +468,7 @@ module.exports = function registerTenantAdmin(deps) {
     } catch (e) { log.error('[tenant-admin/hr-sync]', e.message); res.status(500).json({ error: '서버 오류' }) }
   })
 
-  // 협력사(파트너)
-  app.get('/api/tenant-admin/partners', tenantAdminAuth, async (req, res) => {
-    try {
-      const { rows } = await query(
-        `SELECT p.id, p.username, p.alias_seq, p.email, p.is_active, p.last_login_at,
-                pt.tenant_name AS company, pi.created_at AS invited_at,
-                inv.username AS inviter_name, inv.alias_seq AS inviter_alias
-           FROM partner_invites pi
-           JOIN users p        ON p.id = pi.partner_id
-           JOIN tenants pt     ON pt.id = p.tenant_id
-           LEFT JOIN users inv ON inv.id = pi.inviter_id
-          WHERE pi.tenant_id = $1
-          ORDER BY pi.created_at DESC`, [req.ta.tenantId])
-      res.json(rows.map(r => ({
-        id: r.id, name: nameOf(r), email: r.email, company: r.company,
-        isActive: r.is_active, lastLoginAt: r.last_login_at, invitedAt: r.invited_at,
-        inviterName: r.inviter_name ? userDisplayName(r.inviter_name, r.inviter_alias || 0) : null,
-      })))
-    } catch (e) { log.error('[tenant-admin/partners]', e.message); res.status(500).json({ error: '서버 오류' }) }
-  })
-
-  // 파트너 연결 해제 — 우리 회사와의 관계만 삭제 (계정·타사 관계·대화방은 유지)
-  app.delete('/api/tenant-admin/partners/:partnerId', tenantAdminAuth, async (req, res) => {
-    const { tenantId, userId: actor, ip } = req.ta
-    if (!isUuid(req.params.partnerId)) return res.status(404).json({ error: '파트너 관계를 찾을 수 없습니다' })
-    const client = await pool.connect()
-    try {
-      await client.query('BEGIN')
-      const { rows } = await client.query(
-        `DELETE FROM partner_invites WHERE partner_id=$1 AND tenant_id=$2 RETURNING inviter_id, created_at`,
-        [req.params.partnerId, tenantId])
-      if (!rows.length) { await client.query('ROLLBACK'); return res.status(404).json({ error: '파트너 관계를 찾을 수 없습니다' }) }
-      await audit(client, { tenantId, actorId: actor, action: 'partner.unlink', targetId: req.params.partnerId,
-                            detail: { inviterId: rows[0].inviter_id, invitedAt: rows[0].created_at }, ip })
-      await client.query('COMMIT')
-      res.json({ ok: true })
-    } catch (e) {
-      await client.query('ROLLBACK').catch(() => {})
-      log.error('[tenant-admin/partner-unlink]', e.message); res.status(500).json({ error: '서버 오류' })
-    } finally { client.release() }
-  })
+  // 협력사(파트너·비회원) 목록 · 연결 해제 → server/lib/tenant-partners.js (대화방 사용 제한 포함)
 
   // 담당자 스위치 — 켜기/끄기
   //   규칙: 재직(활성) 구성원만 지정 / 본인 해제 불가 / 마지막 담당자 해제 불가

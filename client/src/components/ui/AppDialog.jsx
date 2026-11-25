@@ -40,6 +40,17 @@ export function appConfirm(opts = {}) {
   })
 }
 
+/** OS prompt 대체 — Promise<string|null> (취소 시 null)  [NEW 2026-11-24]
+ *  opts: { title, message, placeholder, defaultValue, minLength, maxLength, confirmLabel, danger }
+ *  Enter=확인(최소 길이 충족 시) / Shift+Enter=줄바꿈 / ESC=취소 */
+export function appPrompt(opts = {}) {
+  const o = typeof opts === 'string' ? { message: opts } : opts
+  return new Promise((resolve) => {
+    if (!_open) { resolve(null); return }
+    _open({ type: 'prompt', ...o, value: o.defaultValue || '', _resolve: resolve })
+  })
+}
+
 /** OS alert 대체 — Promise<void> (await 없이 호출 가능) */
 export function appAlert(opts = {}) {
   const o = typeof opts === 'string' ? { message: opts } : opts
@@ -58,9 +69,17 @@ export function AppDialogHost() {
     return () => { _open = null }
   }, [])
 
+  // prompt 는 최소 길이를 채워야 확인 가능
+  const promptOk = (s) => s?.type !== 'prompt' || String(s.value || '').trim().length >= (s.minLength || 0)
+
   const close = useCallback((ok) => {
     setState((cur) => {
-      if (cur?._resolve) cur._resolve(cur.type === 'confirm' ? !!ok : undefined)
+      if (cur?.type === 'prompt' && ok && !promptOk(cur)) return cur   // 조건 미충족 → 닫지 않음
+      if (cur?._resolve) {
+        cur._resolve(cur.type === 'confirm' ? !!ok
+          : cur.type === 'prompt' ? (ok ? String(cur.value || '').trim() : null)
+          : undefined)
+      }
       return null
     })
   }, [])
@@ -69,7 +88,10 @@ export function AppDialogHost() {
     if (!state) return
     const h = (e) => {
       if (e.key === 'Escape') { e.preventDefault(); close(false) }
-      else if (e.key === 'Enter') { e.preventDefault(); close(true) }
+      else if (e.key === 'Enter') {
+        if (state.type === 'prompt' && e.shiftKey) return   // 줄바꿈 허용
+        e.preventDefault(); close(true)
+      }
     }
     window.addEventListener('keydown', h)
     return () => window.removeEventListener('keydown', h)
@@ -84,15 +106,19 @@ export function AppDialogHost() {
     confirmLabel = '확인',
     cancelLabel = '취소',
     danger = false,
+    placeholder = '',
+    maxLength = 500,
   } = state
 
   const accent = danger ? '#dc2626' : '#1e40af'
+  const canOk = promptOk(state)
 
   return (
     <div
       onClick={(e) => { if (e.target === e.currentTarget) close(false) }}
       style={{
-        position: 'fixed', inset: 0, zIndex: 10000,
+        // [FIX 2026-11-24] 10000 → 12000: 다른 모달(zIndex 10000) 위에서 열릴 때 그 뒤로 숨지 않도록
+        position: 'fixed', inset: 0, zIndex: 12000,
         background: 'rgba(0,0,0,0.5)',
         display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20,
       }}>
@@ -113,10 +139,19 @@ export function AppDialogHost() {
           }}>
             {message}
           </div>
+          {type === 'prompt' && (
+            <textarea autoFocus rows={3} value={state.value || ''} placeholder={placeholder} maxLength={maxLength}
+              onChange={(e) => { const v = e.target.value; setState((cur) => cur && ({ ...cur, value: v })) }}
+              style={{
+                width: '100%', marginTop: 12, padding: '9px 11px', boxSizing: 'border-box',
+                border: '1px solid #cbd5e1', borderRadius: 9, outline: 'none', resize: 'vertical',
+                fontSize: 13, lineHeight: 1.6, fontFamily: 'inherit', color: '#0f172a', background: '#fff',
+              }} />
+          )}
         </div>
 
         <div style={{ display: 'flex', gap: 8, padding: '0 20px 18px' }}>
-          {type === 'confirm' && (
+          {(type === 'confirm' || type === 'prompt') && (
             <button onClick={() => close(false)}
               style={{
                 flex: 1, height: 38, borderRadius: 9,
@@ -127,11 +162,11 @@ export function AppDialogHost() {
               {cancelLabel}
             </button>
           )}
-          <button onClick={() => close(true)} autoFocus
+          <button onClick={() => close(true)} autoFocus={type !== 'prompt'} disabled={!canOk}
             style={{
-              flex: type === 'confirm' ? 2 : 1, height: 38, borderRadius: 9,
-              border: 'none', background: accent, color: '#fff',
-              fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit',
+              flex: type === 'alert' ? 1 : 2, height: 38, borderRadius: 9,
+              border: 'none', background: accent, color: '#fff', opacity: canOk ? 1 : 0.45,
+              fontSize: 13, fontWeight: 700, cursor: canOk ? 'pointer' : 'not-allowed', fontFamily: 'inherit',
             }}>
             {confirmLabel}
           </button>

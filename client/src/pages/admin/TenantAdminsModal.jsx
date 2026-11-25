@@ -5,10 +5,89 @@
 import { useEffect, useState } from 'react'
 import { X, Search, UserPlus, UserMinus, RefreshCw } from 'lucide-react'
 import { adminAPI } from '../../api/adminApi'
+import { appConfirm } from '../../components/ui/AppDialog'   // 브라우저 기본 confirm 대신 앱 팝업
 
 const fmt = (v) => v ? new Date(v).toLocaleString('ko-KR', { year:'2-digit', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit' }) : '—'
 
+// ── [NEW 2026-11-24] 협력사 · 사용 제한 탭 — 허용(제한 해제 + 연결 복원) / 다시 제한 / 비회원 기한 연장 ──
+function PartnerPane({ tenant }) {
+  const [list, setList] = useState(null)
+  const [busy, setBusy] = useState(null)
+  const [err, setErr]   = useState('')
+  const [msg, setMsg]   = useState('')
+  const load = () => adminAPI.tenantPartners(tenant.id).then(setList).catch(e => setErr(e.message))
+  useEffect(() => { load() }, [tenant.id])
+
+  const run = async (key, fn, okText) => {
+    setBusy(key); setErr(''); setMsg('')
+    try { const r = await fn(); setMsg(typeof okText === 'function' ? okText(r) : okText); await load() }
+    catch (e) { setErr(e.message) } finally { setBusy(null) }
+  }
+  const allow = async (p) => {
+    if (!(await appConfirm({ title: '협력 허용 (제한 해제)', confirmLabel: '허용',
+      message: `${p.name} (${p.company}) 의 사용 제한을 해제할까요?\n\n· 제한된 대화방 ${p.activeRestrictions}개에서 다시 메시지를 보낼 수 있습니다.\n· 원래 초대한 직원이 재직 중이면 협력 관계도 복원됩니다.`
+        + (p.kind === 'guest' && p.expired ? '\n· 만료된 비회원은 7일 연장됩니다.' : '') }))) return
+    run(p.id, () => adminAPI.allowPartner(tenant.id, p.id), r => `허용했습니다 (대화방 ${r?.rooms ?? 0}개 제한 해제${r?.restored ? ' · 연결 복원' : ''})`)
+  }
+  const restrict = async (p) => {
+    if (!(await appConfirm({ title: '다시 제한', danger: true, confirmLabel: '제한',
+      message: `${p.name} (${p.company}) 와 이 회사의 협력 관계를 해제하고 함께 있는 대화방을 다시 사용 제한할까요?`
+        + (p.kind === 'guest' ? '\n· 비회원은 즉시 접속이 종료됩니다.' : '') }))) return
+    run(p.id, () => adminAPI.restrictPartner(tenant.id, p.id), r => `제한했습니다 (대화방 ${r?.restrictedRooms ?? 0}개)`)
+  }
+  const extend = async (p) => {
+    if (!(await appConfirm({ title: '비회원 사용 기한 연장', confirmLabel: '7일 연장',
+      message: `${p.name} 의 사용 기한을 7일 연장할까요?\n현재: ${p.accessExpiresAt ? fmt(p.accessExpiresAt) : '기록 없음'}` }))) return
+    run(p.id, () => adminAPI.extendGuest(tenant.id, p.id, 7), '7일 연장했습니다')
+  }
+
+  const box  = { background:'#0b1424', border:'0.5px solid rgba(255,255,255,0.08)', borderRadius:10 }
+  const pill = (c, t) => <span style={{ fontSize:10, fontWeight:700, padding:'2px 7px', borderRadius:5, background:`${c}22`, color:c, whiteSpace:'nowrap' }}>{t}</span>
+  const btn  = (color) => ({ display:'inline-flex', alignItems:'center', gap:4, padding:'4px 9px', borderRadius:7,
+    border:`0.5px solid ${color}55`, background:`${color}1a`, color, fontSize:11, fontWeight:600, cursor:'pointer', fontFamily:'inherit' })
+  return (
+    <div style={{ padding:'16px 22px 22px', display:'flex', flexDirection:'column', gap:12 }}>
+      <div style={{ ...box, padding:'10px 12px', fontSize:11, color:'#7a8aaa', lineHeight:1.7 }}>
+        고객사 담당자가 연결을 해제하면 함께 있는 대화방이 사용 제한됩니다(1:1 방 전체 / 그룹방은 해당 외부인만).
+        <b style={{ color:'#e2e8f4' }}> 허용</b>은 제한 해제 + 연결 복원, <b style={{ color:'#e2e8f4' }}>다시 제한</b>은 연결 해제와 같은 처리입니다. 모든 처리는 고객사 작업 이력에 남습니다.
+      </div>
+      {err && <div style={{ ...box, padding:10, fontSize:12, color:'#f87171' }}>{err}</div>}
+      {msg && <div style={{ ...box, padding:10, fontSize:12, color:'#34d399' }}>{msg}</div>}
+      <div style={box}>
+        {!list && <div style={{ padding:16, fontSize:12, color:'#4a5a7a' }}><RefreshCw size={12} /> 불러오는 중…</div>}
+        {list && list.length === 0 && <div style={{ padding:16, fontSize:12, color:'#4a5a7a' }}>협력사·파트너·비회원이 없습니다</div>}
+        {(list || []).map(p => (
+          <div key={p.id} style={{ display:'flex', alignItems:'center', gap:10, padding:'10px 12px', borderBottom:'0.5px solid rgba(255,255,255,0.05)', flexWrap:'wrap' }}>
+            <div style={{ flex:1, minWidth:200 }}>
+              <div style={{ display:'flex', alignItems:'center', gap:6, flexWrap:'wrap' }}>
+                <span style={{ fontSize:12, color:'#e2e8f4', fontWeight:600 }}>{p.name}</span>
+                {p.kind === 'guest' ? pill('#f87171', '비회원') : pill('#fbbf24', '파트너')}
+                {p.status === 'restricted' ? pill('#f87171', `사용 제한 ${p.activeRestrictions}`) : p.status === 'linked' ? pill('#34d399', '연결됨') : pill('#94a3b8', '연결 해제')}
+                {p.kind === 'guest' && p.expired && pill('#f87171', '기한 만료')}
+              </div>
+              <div style={{ fontSize:10, color:'#4a5a7a', marginTop:3 }}>
+                {p.company} · {p.email}
+                {p.kind === 'guest' && ` · 사용 기한 ${p.accessExpiresAt ? fmt(p.accessExpiresAt) : '기록 없음'}`}
+                {p.lastRestrictedAt && ` · 최근 제한 ${fmt(p.lastRestrictedAt)}`}
+              </div>
+            </div>
+            <div style={{ display:'flex', gap:6 }}>
+              {(p.status === 'restricted' || (p.kind === 'guest' && p.expired)) &&
+                <button disabled={busy === p.id} onClick={() => allow(p)} style={btn('#34d399')}>허용</button>}
+              {p.status !== 'restricted' &&
+                <button disabled={busy === p.id} onClick={() => restrict(p)} style={btn('#f87171')}>다시 제한</button>}
+              {p.kind === 'guest' &&
+                <button disabled={busy === p.id} onClick={() => extend(p)} style={btn('#60a5fa')}>7일 연장</button>}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 export default function TenantAdminsModal({ tenant, onClose, onChanged }) {
+  const [tab, setTab]         = useState('admins')   // admins | partners
   const [data, setData]       = useState(null)
   const [q, setQ]             = useState('')
   const [cands, setCands]     = useState([])
@@ -44,8 +123,9 @@ export default function TenantAdminsModal({ tenant, onClose, onChanged }) {
     finally { setBusy(null) }
   }
   const grant  = (u) => run(u.id, () => adminAPI.grantTenantAdmin(tenant.id, u.id))
-  const revoke = (a) => {
-    if (!window.confirm(`${a.name} 님의 톡 담당자 지정을 해제할까요?`)) return
+  const revoke = async (a) => {
+    if (!(await appConfirm({ title: '톡 담당자 해제', danger: true, confirmLabel: '해제',
+      message: `${a.name} 님의 톡 담당자 지정을 해제할까요?\n해제 즉시 고객사 관리자 화면 접근이 차단됩니다.` }))) return
     run(a.userId, () => adminAPI.revokeTenantAdmin(tenant.id, a.userId))
   }
 
@@ -63,16 +143,25 @@ export default function TenantAdminsModal({ tenant, onClose, onChanged }) {
       display:'flex', alignItems:'center', justifyContent:'center', padding:16 }} onClick={onClose}>
       <div onClick={e => e.stopPropagation()}
         style={{ background:'#0d1829', border:'0.5px solid rgba(255,255,255,0.1)', borderRadius:14,
-          width:'100%', maxWidth:520, maxHeight:'88vh', overflowY:'auto', boxShadow:'0 12px 40px rgba(0,0,0,0.5)' }}>
+          width:'100%', maxWidth: tab === 'partners' ? 720 : 520, maxHeight:'88vh', overflowY:'auto', boxShadow:'0 12px 40px rgba(0,0,0,0.5)' }}>
         <div style={{ display:'flex', alignItems:'center', gap:10, padding:'18px 22px 14px', borderBottom:'0.5px solid rgba(255,255,255,0.08)' }}>
           <div style={{ flex:1, minWidth:0 }}>
             <div style={{ fontSize:14, fontWeight:700, color:'#e2e8f4' }}>{tenant.tenant_name}</div>
-            <div style={{ fontSize:11, color:'#4a5a7a', marginTop:2 }}>톡 담당자 지정 · 고객사 관리자 화면 접근 권한</div>
+            <div style={{ fontSize:11, color:'#4a5a7a', marginTop:2 }}>톡 담당자 지정 · 협력사 사용 제한 관리</div>
           </div>
           <button onClick={onClose} style={{ background:'none', border:'none', cursor:'pointer', color:'#4a5a7a', padding:4 }}><X size={18} /></button>
         </div>
+        {/* [NEW 2026-11-24] 탭 — 톡 담당자 / 협력사 · 사용 제한 */}
+        <div style={{ display:'flex', gap:4, padding:'0 22px', borderBottom:'0.5px solid rgba(255,255,255,0.08)' }}>
+          {[['admins', '톡 담당자'], ['partners', '협력사 · 사용 제한']].map(([k, l]) => (
+            <button key={k} onClick={() => setTab(k)}
+              style={{ padding:'10px 12px', fontSize:12, fontWeight:600, cursor:'pointer', fontFamily:'inherit', background:'none', border:'none',
+                borderBottom:`2px solid ${tab === k ? '#60a5fa' : 'transparent'}`, color: tab === k ? '#93c5fd' : '#7a8aaa' }}>{l}</button>
+          ))}
+        </div>
 
-        <div style={{ padding:'16px 22px 22px', display:'flex', flexDirection:'column', gap:14 }}>
+        {tab === 'partners' && <PartnerPane tenant={tenant} />}
+        <div style={{ padding:'16px 22px 22px', display: tab === 'admins' ? 'flex' : 'none', flexDirection:'column', gap:14 }}>
           {!isErp && (
             <div style={{ ...box, padding:12, fontSize:12, color:'#fbbf24' }}>
               ERP 고객사만 담당자를 지정할 수 있습니다. (인사정보를 ERP에서 받는 회사 전용)

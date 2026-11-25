@@ -57,6 +57,8 @@ export const tenantAdminAPI = {
   setTenantVisible: (visible)          => taHttp.put('/tenant-admin/tenant/external-visible', { visible }),
   hrSync:      ()                      => taHttp.get('/tenant-admin/hr-sync'),
   partners:    ()                      => taHttp.get('/tenant-admin/partners'),
+  partnerContacts: (id)                => taHttp.get(`/tenant-admin/partners/${id}/contacts`),
+  userRooms:   (id, kind = 'all')      => taHttp.get(`/tenant-admin/users/${id}/rooms`, { params: { kind } }),
   unlinkPartner: (id)                  => taHttp.delete(`/tenant-admin/partners/${id}`),
   setAdmin:    (userId, enabled)       => taHttp.put(`/tenant-admin/admins/${userId}`, { enabled }),
   auditLogs:   (params)                => taHttp.get('/tenant-admin/audit-logs', { params }),
@@ -71,6 +73,9 @@ export const tenantAdminAPI = {
   historyRooms:      (id, params)             => taHttp.get(`/tenant-admin/history/requests/${id}/rooms`, { params }),
   historyMessages:   (id, roomId, params)     => taHttp.get(`/tenant-admin/history/requests/${id}/rooms/${roomId}/messages`, { params }),
   historyFile:       (id, messageId)          => taHttp.get(`/tenant-admin/history/requests/${id}/files/${messageId}`, { responseType: 'blob' }),
+  historySearch:     (id, q)                  => taHttp.get(`/tenant-admin/history/requests/${id}/search`, { params: { q } }),
+  historyEnd:        (id)                     => taHttp.put(`/tenant-admin/history/requests/${id}/end`),
+  historyEvents:     (id)                     => taHttp.get(`/tenant-admin/history/requests/${id}/events`),
   // 회사별 옵션
   settings:          ()                       => taHttp.get('/tenant-admin/settings'),
   saveSettings:      (body)                   => taHttp.put('/tenant-admin/settings', body),

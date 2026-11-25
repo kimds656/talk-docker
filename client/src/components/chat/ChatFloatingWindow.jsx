@@ -7916,12 +7916,15 @@ function FloatInputBar({ room, isBotRoom = false }) {
     String(roomId).startsWith('pending_') ||
     liveRoom?._isPending ||
     liveRoom?._kicked ||                                // [FIX 2026-06-03] 강퇴당함 → 입력 불가
+    !!liveRoom?.restriction ||                          // [NEW 2026-11-24] 협력 관계 해제로 사용 제한('room' 방 전체 / 'self' 나만)
     ['pre_request','blocked','kicked'].includes(liveRoom?.status)
 
   // [v13] 비활성화 사유별 placeholder/title — 사용자 안내
   const _disabledReason = (() => {
     if (!isDisabled) return null
     if (isBotRoom) return '알림봇 방에는 답장할 수 없습니다'
+    if (liveRoom?.restriction === 'room') return '협력 관계가 해제되어 사용이 제한된 대화방입니다'
+    if (liveRoom?.restriction === 'self') return '협력 관계가 해제되어 이 대화방에서 메시지를 보낼 수 없습니다'
     if (liveRoom?._kicked || liveRoom?.status === 'kicked') return '내보내져 메시지를 보낼 수 없습니다'
     if (liveRoom?.status === 'blocked') return '차단된 사용자입니다'
     // isPendingDirect 제거됨 (카카오톡 방식)

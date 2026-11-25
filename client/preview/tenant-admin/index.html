@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>고객사 관리자 화면 미리보기</title>
+  <style>
+    html, body, #root { height: 100%; margin: 0; }
+    body { background: #f3f6fb; }
+    /* 상단 미리보기 바 높이만큼 화면 높이 보정 (실제 화면은 100vh 기준) */
+    .preview-frame .h-screen { height: 100% !important; }
+    .preview-frame div[style*="min-height: 100vh"] { min-height: 100% !important; height: 100%; box-sizing: border-box; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="module" src="./main.jsx"></script>
+</body>
+</html>
