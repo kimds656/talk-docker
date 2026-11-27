@@ -7,7 +7,7 @@
 
 import React, { useEffect, useRef, useState } from 'react'
 import {
-  Settings, LogOut, XCircle, ShieldCheck,
+  Settings, LogOut, XCircle, ShieldCheck, MessageSquare,
 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import useStore from '../../store/useStore'
@@ -80,6 +80,7 @@ export default function ProfileMenuPopup({
   onClose,
   onOpenProfile,
   onOpenSettings,
+  onOpenSelfChat,
   onLogout,
   onExit,
 }) {
@@ -196,6 +197,14 @@ export default function ProfileMenuPopup({
           }}
         />
       )}
+      {onOpenSelfChat && (
+        <MenuItem
+          big={big}
+          icon={MessageSquare}
+          label="나와의 채팅"
+          onClick={() => { onClose?.(); onOpenSelfChat() }}
+        />
+      )}
       <MenuItem
         big={big}
         icon={Settings}
@@ -239,7 +248,9 @@ export default function ProfileMenuPopup({
 
   // ── 데스크톱 — 앵커 팝업 ──
   // 위치 계산
-  const POPUP_H = 320
+  // 높이는 항목 수로 추정(사용자 카드 ≈ 64 + 항목당 ≈ 38) — 항목이 늘어도 잘리지 않게 한다.
+  const itemCount = 2 + (onOpenSelfChat ? 1 : 0) + (isTenantAdmin ? 1 : 0) + (isCapacitor ? 1 : 0)
+  const POPUP_H = 64 + itemCount * 38 + 8
   const POPUP_W = 220
   const margin = 12
 

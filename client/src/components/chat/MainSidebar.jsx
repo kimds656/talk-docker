@@ -1039,32 +1039,6 @@ function ChatPanel({ onSelectRoom, onNewDirect, onNewGroup, onExternalInvite, is
       )}
 
       <div className="at-clist">
-        {/* 나와의 채팅 진입 — 방이 아직 없을 때만 표시(생성 후엔 목록 최상단에 고정) */}
-        {!(rooms || []).some(r => r.isSelf) && !q && (
-          <button
-            type="button"
-            onClick={async () => {
-              try {
-                const room = await roomAPI.createSelf()
-                useStore.setState(s => {
-                  const has = (s.rooms || []).some(r => r.id === room.id)
-                  const nextRoom = { ...room, isSelf: true, status: undefined }
-                  return {
-                    rooms: has ? s.rooms : [nextRoom, ...(s.rooms || [])],
-                    openWindows: (s.openWindows || []).some(w => w.id === room.id)
-                      ? s.openWindows
-                      : [...(s.openWindows || []), { id: room.id, room: nextRoom }],
-                    focusedWindow: room.id,
-                  }
-                })
-              } catch (e) { console.error('[나와의 채팅]', e) }
-            }}
-            style={{ width:'100%', padding:'10px 14px', border:'none', background:'transparent',
-                     textAlign:'left', cursor:'pointer', color:'inherit', fontSize:13, fontWeight:600 }}
-          >
-            📝 나와의 채팅 시작
-          </button>
-        )}
         {filteredRooms.length === 0
           ? <EmptyState icon={MessageCircle} text="채팅방 없음" />
           : groupedRooms.map(group => (
@@ -4770,6 +4744,21 @@ export default function Sidebar({
   const profileRef = useRef(null)
   // [v2 신규] 프로필 팝업 / 더보기 모달
   const [showProfilePopup, setShowProfilePopup] = useState(false)
+  // 프로필 팝업 → 나와의 채팅: 방 조회/생성 후 채팅 탭으로 전환하고 창을 연다
+  const openSelfChat = async () => {
+    try {
+      const room = await roomAPI.createSelf()
+      const nextRoom = { ...room, isSelf: true, status: undefined }
+      useStore.setState(s => ({
+        rooms: (s.rooms || []).some(r => r.id === room.id) ? s.rooms : [nextRoom, ...(s.rooms || [])],
+        openWindows: (s.openWindows || []).some(w => w.id === room.id)
+          ? s.openWindows
+          : [...(s.openWindows || []), { id: room.id, room: nextRoom }],
+        focusedWindow: room.id,
+      }))
+      setActiveMenu('chat'); onMenuChange?.('chat')
+    } catch (e) { console.error('[나와의 채팅]', e) }
+  }
   const [showBlockedModal, setShowBlockedModal] = useState(false)
   const [profileAnchor,    setProfileAnchor]    = useState(null)
 
@@ -5311,6 +5300,7 @@ export default function Sidebar({
         onClose={() => setShowProfilePopup(false)}
         onOpenProfile={() => onSettings?.('profile')}
         onOpenSettings={() => onSettings?.()}
+        onOpenSelfChat={openSelfChat}
         onLogout={() => {
           try { logout?.() } catch (e) { console.error('logout error', e) }
           // 페이지 강제 이동 — 일부 환경에서 navigate 가 안 되는 경우 대비
