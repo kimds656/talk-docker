@@ -2085,6 +2085,23 @@ function ContactsPanel({ onStartDirect, onSendNote, sharedQ, onSharedQChange, on
       />
       {/* 협업 탭 안내 제거 */}
       <div className="at-clist">
+        {/* 나와의 채팅 — 주소록 맨 위 '이름 (나)'. 협업 탭 제외, 검색 중엔 이름이 맞을 때만 */}
+        {tab !== 'collab' && user && (!q || getDisplayName(user).toLowerCase().includes(q.toLowerCase()) || '나'.includes(q)) && (
+          <button
+            onClick={() => onStartDirect?.(user)}
+            className="at-ci"
+            style={{ width:'100%', border:'none', background:'none', textAlign:'left' }}>
+            <div style={{ flexShrink:0, position:'relative' }}>
+              <Avatar user={user} size={10} keepColor />
+            </div>
+            <div className="at-cinfo">
+              <div className="at-ctop">
+                <span className="at-cn">{getDisplayName(user)} (나)</span>
+              </div>
+              <div className="at-cp">나와의 채팅</div>
+            </div>
+          </button>
+        )}
         {/* [FIX 2026-04-26] 깜박임 방지 — 데이터 있으면 loading 무시하고 즉시 표시 */}
         {(tab === 'collab' || tab === 'all') && loadingPartner && filtered.length === 0
           ? <EmptyState icon={Users} text="불러오는 중..." />
@@ -4744,21 +4761,6 @@ export default function Sidebar({
   const profileRef = useRef(null)
   // [v2 신규] 프로필 팝업 / 더보기 모달
   const [showProfilePopup, setShowProfilePopup] = useState(false)
-  // 프로필 팝업 → 나와의 채팅: 방 조회/생성 후 채팅 탭으로 전환하고 창을 연다
-  const openSelfChat = async () => {
-    try {
-      const room = await roomAPI.createSelf()
-      const nextRoom = { ...room, isSelf: true, status: undefined }
-      useStore.setState(s => ({
-        rooms: (s.rooms || []).some(r => r.id === room.id) ? s.rooms : [nextRoom, ...(s.rooms || [])],
-        openWindows: (s.openWindows || []).some(w => w.id === room.id)
-          ? s.openWindows
-          : [...(s.openWindows || []), { id: room.id, room: nextRoom }],
-        focusedWindow: room.id,
-      }))
-      setActiveMenu('chat'); onMenuChange?.('chat')
-    } catch (e) { console.error('[나와의 채팅]', e) }
-  }
   const [showBlockedModal, setShowBlockedModal] = useState(false)
   const [profileAnchor,    setProfileAnchor]    = useState(null)
 
@@ -5300,7 +5302,6 @@ export default function Sidebar({
         onClose={() => setShowProfilePopup(false)}
         onOpenProfile={() => onSettings?.('profile')}
         onOpenSettings={() => onSettings?.()}
-        onOpenSelfChat={openSelfChat}
         onLogout={() => {
           try { logout?.() } catch (e) { console.error('logout error', e) }
           // 페이지 강제 이동 — 일부 환경에서 navigate 가 안 되는 경우 대비

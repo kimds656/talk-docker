@@ -2977,17 +2977,23 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
     : '다른 대화방에서 통화가 진행 중입니다'
   // [FIX 2026-07-03] 방장 예외는 '그룹방'에서만 — 1:1 은 방장 override 없음(먼저 입장 우선/나중 차단).
   const _ownerOverride = isOwner && isGroup
-  const voiceDisabledReason = _callBusy
+  // [NEW] 나와의 채팅 — 통화·강의 전면 제한(헤더/메뉴/패널 모두 이 사유로 비활성, 핸들러도 차단)
+  const _isSelfRoom = !!(liveRoom?.isSelf ?? room?.isSelf)
+  const _selfCallReason = '나와의 채팅에서는 통화를 사용할 수 없습니다'
+  const voiceDisabledReason = _isSelfRoom ? _selfCallReason
+    : _callBusy
     ? _busyLabelVoice
     : _lecActive ? '강의모드 종료 후 통화 가능'
     : (_isRoomLectureActive && !_ownerOverride) ? '강의 진행 중입니다 (강의 종료 후 통화 가능)'
     : null
-  const videoDisabledReason = _callBusy
+  const videoDisabledReason = _isSelfRoom ? _selfCallReason
+    : _callBusy
     ? _busyLabelVideo
     : (_isRoomCallActive && !_ownerOverride) ? '통화 진행 중입니다 (통화 종료 후 강의 가능)'
     : (_inCall && !_lecActive && !_ownerOverride) ? '통화 종료 후 강의 시작 가능'
     : null
   const handleVoiceCall = useCallback((force = false) => {
+    if (_isSelfRoom) return   // 나와의 채팅: 통화 불가
     if (!voiceCallOpen) {
       // 영상통화 중에는 음성통화 시작/참여 불가
       if (videoCallOpen) { setCfwConfirm('voice-from-video'); return }
@@ -3061,9 +3067,10 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
       useStore.getState().clearVoiceCallRoom?.()  // 재마운트 시 VoiceCallOverlay 복원 방지
       window.dispatchEvent(new CustomEvent('at:openVideoCall', { detail: { roomId, callType: 'voice' } }))
     }
-  }, [voiceCallOpen, isGroup, roomId, activeCallRoomId])
+  }, [voiceCallOpen, isGroup, roomId, activeCallRoomId, _isSelfRoom])
 
   const handleVideoCall = useCallback((force = false) => {
+    if (_isSelfRoom) return   // 나와의 채팅: 강의 불가
     if (!videoCallOpen) {
       // [FIX 2026-06-13] 통화중/강의중(busy)만 차단. 오프라인/자리비움은 푸시로 깨워 발신.
       // [2026-06-21] '상대방 통화중/강의중' 차단 제거 — 상대가 통화·강의 중이어도 발신 허용
@@ -3093,9 +3100,7 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
     : false
   const isOnline = otherId ? onlineUsers?.has(otherId) : false
   const memberCount  = liveRoom?.members?.length || 0
-  const onlineCount  = isGroup
-    ? (liveRoom?.members || []).filter(id => onlineUsers?.has?.(id)).length
-    : null
+  const onlineCount  = (liveRoom?.members || []).filter(id => onlineUsers?.has?.(id)).length
 
   // 통화 중 타이머
   useEffect(() => {
@@ -4737,7 +4742,8 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
                   ② 아이콘은 멤버현황 타이틀 아이콘과 동일 (size=검색아이콘 크기 18)
                   ③ 우측 헤더의 그룹(👥) 아이콘은 제거되고 이 배지로 일원화
                   ④ disabled 속성 제거 — 1:1→그룹 전환 직후 type 미반영 시점에도 동작 보장 */}
-              {(!isMobile || isGroup) && (() => {
+              {/* [CHANGE] 모든 대화방(1:1 포함)에서 멤버 배지/목록 표시 — 기존: 모바일 1:1 제외 */}
+              {(() => {
                 const interactive = true
                 return (
                   <div style={{ position:'relative', flexShrink:0, overflow:'visible' }}>

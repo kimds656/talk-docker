@@ -2238,6 +2238,14 @@ function ChatContent() {
     setModal(null)
     if (isMobile) setShowSidebar(false)   // [FIX 2026-06-15] 모바일: '대화' 클릭 시 대화창(main) 표시 (채팅목록 아님)
     try {
+      // [NEW] 나와의 채팅 — 주소록의 '(나)' 행. 방 조회/생성 후 기존과 동일하게 openById 로 창을 연다.
+      if (targetUser?.id && targetUser.id === user?.id) {
+        const selfRoom = await roomAPI.createSelf()
+        window.dispatchEvent(new CustomEvent('at:room:openById', {
+          detail: { roomId: selfRoom.id, room: { ...selfRoom, isSelf: true, status: undefined } },
+        }))
+        return
+      }
       // 이미 열린 창이 있으면 포커스 — 단, closed/rejected 상태면 재요청 필요하므로 skip
       // [FIX 2026-06-02] 정확히 '나 + 상대' 2명짜리 direct 방만 매칭.
       //   (이전: members.includes(target) && members.includes(me) 만 검사 →
