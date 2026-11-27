@@ -57,6 +57,23 @@ http.interceptors.response.use(
         ? `${TALK_SERVER}${loginPath}`
         : loginPath
     }
+    // [NEW 2026-09-13] 소속 회원사 비활성 → 사용 제한 페이지로 이동.
+    //   403 이므로 위 401 로그아웃 분기를 타지 않는다(재로그인 루프 방지).
+    //   세션 정리는 여기서 직접 한다.
+    if (err.response?.status === 403 && err.response?.data?.code === 'tenant_inactive'
+        && !isLoginCall) {
+      const tn = encodeURIComponent(err.response.data.tenantName || '')
+      window._atLogoutFlag = true
+      try {
+        localStorage.removeItem('at_token')
+        localStorage.removeItem('at_user')
+        sessionStorage.removeItem('at_token_s')
+      } catch (_) {}
+      window._atLogoutFlag = false
+      const target = `/talk/restricted?tenant=${tn}`
+      window.location.href = isCapacitorApp ? `${TALK_SERVER}${target}` : target
+    }
+
     const status = err.response?.status
     let msg = '서버 오류'
     if (status === 429) {
@@ -76,7 +93,7 @@ http.interceptors.response.use(
       const d = err.response.data
       if (d.remaining !== undefined || d.invalidated !== undefined ||
           d.expired   !== undefined || d.needOtp    !== undefined ||
-          d.code      !== undefined) {
+          d.code      !== undefined || d.tenantName !== undefined) {
         const enriched = new Error(msg)
         if (d.remaining   !== undefined) enriched.remaining   = d.remaining
         if (d.invalidated !== undefined) enriched.invalidated = d.invalidated
@@ -84,6 +101,7 @@ http.interceptors.response.use(
         if (d.needOtp     !== undefined) enriched.needOtp     = d.needOtp
         if (d.code        !== undefined) enriched.code        = d.code
         if (d.username    !== undefined) enriched.username    = d.username
+        if (d.tenantName  !== undefined) enriched.tenantName  = d.tenantName  // [NEW 2026-09-13]
         return Promise.reject(enriched)
       }
     }
@@ -146,6 +164,7 @@ export const roomAPI = {
   // [FIX 2026-06-11 v4] 말풍선 안읽음 카운트 실시간 재조회(서버 권위값). read_sync 시 호출.
   readCounts:   (roomId)                 => http.get(`/rooms/${roomId}/read-counts`),
   createDirect: (targetUserId)           => http.post('/rooms/direct', { targetUserId }),
+  createSelf:   ()                       => http.post('/rooms/self'),   // 나와의 채팅 (조회/생성)
   createGroup:  (name, memberIds, scope) => http.post('/rooms/group', { name, memberIds, scope }),
   // [통일] Flutter와 동일 — 멤버 추가는 /members 로 즉시 가입(room_added). /invite(pending)는 미사용.
   addMembers:   (roomId, memberIds)      => http.post(`/rooms/${roomId}/members`, { memberIds }),

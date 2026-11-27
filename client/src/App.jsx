@@ -20,6 +20,8 @@ import AdminLoginPage from './pages/AdminLoginPage'
 import TenantAdminPage from './pages/TenantAdminPage'   // [NEW 2026-11-24] 고객사 관리자 화면
 import InvitePage     from './pages/InvitePage'
 import RoomJoinPage   from './pages/RoomJoinPage'
+// [NEW 2026-09-13] 소속 회원사 비활성 → 사용 제한 안내 (SSO/로그인/이용중 차단 공용)
+import RestrictedPage from './pages/RestrictedPage'
 import { FloatingTray } from './components/ui/FloatingPanel'
 import InAppNotification from './components/ui/InAppNotification'
 // [FIX 2026-05-08 v6] 옵션 1 — 글로벌 콜 초대 토스트 (lecture/voice/video 통합)
@@ -229,6 +231,9 @@ export default function App() {
           <Route path="/admin"       element={<AdminRoute><AdminPage /></AdminRoute>} />
           {/* [NEW 2026-11-24] 고객사(ERP 회원사) 관리자 — 일반 로그인 + 비밀번호 재확인 */}
           <Route path="/tenant-admin" element={<PrivateRoute><ErrorBoundary><TenantAdminPage /></ErrorBoundary></PrivateRoute>} />
+          {/* [NEW 2026-09-13] 사용 제한 — PublicRoute 로 감싸지 않는다.
+              토큰이 남아 있으면 /chat 으로 튕겨 안내를 볼 수 없다. */}
+          <Route path="/restricted" element={<RestrictedPage />} />
           <Route path="/invite/:token" element={<InvitePage />} />
           <Route path="/room/:roomId" element={<PrivateRoute><RoomJoinPage /></PrivateRoute>} />
           <Route path="*"            element={<Navigate to="/login" replace />} />

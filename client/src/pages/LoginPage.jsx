@@ -65,10 +65,19 @@ export default function LoginPage() {
             navigate(`/chat?openRoom=${inv.roomId}`)
             return
           }
+          // [p3 2026-10-01] 다른 계정 로그인 / 같은 회사 → 사유 안내 후 메인으로
+          if (!inv.ok && inv.error && (r.status === 403 || r.status === 409)) {
+            window.alert(inv.error)
+          }
         } catch (_) {}
       }
       navigate('/chat')
     } catch (e) {
+      // [NEW 2026-09-13] 소속 회원사 비활성 → 사용 제한 페이지
+      if (e.code === 'tenant_inactive') {
+        navigate(`/restricted?tenant=${encodeURIComponent(e.tenantName || '')}`)
+        return
+      }
       if (e.status === 429) {
         setError({ msg: e.message, type: 'rate_limit' })
       } else if (e.message?.includes('자동 해제') || e.message?.includes('autoUnlock')) {

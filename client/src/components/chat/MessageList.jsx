@@ -20,6 +20,70 @@ import PartnerBadge, { getUserBadgeVariant } from '../ui/PartnerBadge'
 
 function isImage(n) { return /\.(jpg|jpeg|png|gif|webp|bmp)$/i.test(n || '') }
 
+// ── [NEW 2026-09-13] 이미지 클립보드 복사 ─────────────────────
+//   제약:
+//    · 클립보드 규격이 보장하는 이미지 타입은 image/png 뿐이다.
+//      JPEG/GIF/WEBP 는 canvas 로 PNG 변환 후 복사한다(애니메이션 GIF 는 첫 프레임).
+//    · Safari 는 ClipboardItem 에 Blob 이 아니라 Promise 를 넣어야 사용자 제스처가
+//      유지된다. await 를 먼저 하면 조용히 실패한다.
+//    · 보안 컨텍스트(HTTPS) 필요. 운영은 :50443 HTTPS 라 충족.
+const CAN_COPY_IMAGE =
+  typeof window !== 'undefined' &&
+  typeof window.ClipboardItem !== 'undefined' &&
+  !!navigator.clipboard?.write &&
+  window.isSecureContext !== false &&
+  import.meta.env.VITE_IS_CAPACITOR !== 'true'   // 앱 웹뷰는 이미지 클립보드가 불안정
+
+function _toast(msg, type = 'info') {
+  try { window.dispatchEvent(new CustomEvent('at:toast', { detail: { msg, type } })) } catch (_) {}
+}
+
+/** Blob → PNG Blob (이미 PNG 면 그대로) */
+async function _toPngBlob(blob) {
+  if (blob.type === 'image/png') return blob
+  const bmp = await createImageBitmap(blob)
+  const cv  = document.createElement('canvas')
+  cv.width = bmp.width; cv.height = bmp.height
+  cv.getContext('2d').drawImage(bmp, 0, 0)
+  bmp.close?.()
+  return await new Promise(r => cv.toBlob(r, 'image/png'))
+}
+
+async function copyImageToClipboard(url) {
+  if (!CAN_COPY_IMAGE) {
+    _toast('이 브라우저는 이미지 복사를 지원하지 않습니다. 다운로드를 이용해 주세요.', 'error')
+    return
+  }
+  try {
+    // Safari 대응 — Promise 를 그대로 ClipboardItem 에 넘긴다
+    const png = (async () => {
+      const res = await fetch(url, { credentials: 'include' })
+      if (!res.ok) throw new Error('fetch failed')
+      return await _toPngBlob(await res.blob())
+    })()
+    await navigator.clipboard.write([new window.ClipboardItem({ 'image/png': png })])
+    _toast('이미지를 복사했습니다', 'success')
+  } catch (e) {
+    console.error('[image-copy]', e)
+    _toast('이미지를 복사하지 못했습니다.', 'error')
+  }
+}
+
+/** 이미지 저장 — <a download> 는 교차 출처에서 무시되므로 blob 경유 */
+async function downloadImage(url, fileName) {
+  try {
+    const res  = await fetch(url, { credentials: 'include' })
+    const blob = await res.blob()
+    const obj  = URL.createObjectURL(blob)
+    const a    = document.createElement('a')
+    a.href = obj; a.download = fileName || 'image.png'
+    document.body.appendChild(a); a.click(); a.remove()
+    setTimeout(() => URL.revokeObjectURL(obj), 1000)
+  } catch (_) {
+    window.open(url, '_blank')
+  }
+}
+
 // [FIX 2026-06-10] 채팅 메시지 내 URL 처리
 //   - 방(초대) 링크: 앱 호스트 + /talk/invite/{UUID} → 인앱 라우팅(/invite/:token) → 회원 자동입장
 //   - 일반 링크: 새 탭(외부)으로 오픈
@@ -80,6 +144,27 @@ function DateSep({ date }) {
 }
 
 function SystemBadge() { return null }
+
+/* ── [NEW 2026-09-13] 이미지 호버 액션 버튼 ──────────────────
+   어두운 반투명 배경 + 흰 아이콘. 이미지 밝기와 무관하게 대비를 확보한다. */
+function ImgActBtn({ title, onClick, children }) {
+  return (
+    <button
+      title={title}
+      onClick={(e) => { e.stopPropagation(); onClick?.() }}
+      style={{
+        width: 26, height: 26, borderRadius: 7, border: 'none',
+        background: 'rgba(12,18,28,0.72)', color: '#e6edf7',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        cursor: 'pointer', padding: 0,
+      }}>
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none"
+           stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        {children}
+      </svg>
+    </button>
+  )
+}
 
 /* ── 답장 인용 박스 (카카오톡 방식 + assetTalk 테마) ─────── */
 function ForwardBadge({ isMine }) {
@@ -204,7 +289,7 @@ function ReactionChips({ reactions, currentUserId, onToggle }) {
 
 /* ── 개별 메시지 ──────────────────────────────────────────── */
 function Message({
-  msg, isMine, showSender, isGlobal, prevMsg, nextMsg,
+  msg, isMine, showSender, isGlobal, prevMsg, nextMsg, fileGroup, roomId,
   onReply, onReact, onJumpToMessage, currentUser,
 }) {
   const { isMobile } = useBreakpoint()
@@ -257,6 +342,11 @@ function Message({
   }
 
   return (
+    <>
+    {/* [NEW 2026-09-13] 첨부 일괄 다운로드 바 — 연속 파일 묶음의 첫 메시지 위에 1회 */}
+    {fileGroup?.length >= 2 && (
+      <FileGroupBar files={fileGroup} roomId={roomId} isMine={isMine} isMobile={isMobile} />
+    )}
     <div
       onContextMenu={!isMobile ? handleContextMenu : undefined}
       onTouchStart={isMobile ? handleTouchStart : undefined}
@@ -316,11 +406,37 @@ function Message({
         }}>
           {msg.type === 'file' || msg.msgType === 'file' ? (
             isImage(msg.fileName) ? (
-              <img src={msg.fileUrl} alt={msg.fileName}
-                style={{ maxWidth: isMobile ? '100%' : 260, maxHeight: 180,
-                         borderRadius: 10, objectFit: 'cover', cursor: 'pointer',
-                         border: '1px solid var(--border)' }}
-                onClick={() => window.open(msg.fileUrl, '_blank')} />
+              // [NEW 2026-09-13] 이미지 호버 오버레이 — 복사 / 저장 / 새 창
+              <div className="at-imgwrap" style={{ position: 'relative', lineHeight: 0 }}>
+                <img src={msg.fileUrl} alt={msg.fileName}
+                  style={{ maxWidth: isMobile ? '100%' : 260, maxHeight: 180,
+                           borderRadius: 10, objectFit: 'cover', cursor: 'pointer',
+                           border: '1px solid var(--border)' }}
+                  onClick={() => window.open(msg.fileUrl, '_blank')} />
+                {!isMobile && (
+                  <div className="at-imgacts" style={{
+                    position: 'absolute', top: 7, right: 7,
+                    display: 'flex', gap: 5, opacity: 0, transition: 'opacity 0.15s',
+                  }}>
+                    {CAN_COPY_IMAGE && (
+                      <ImgActBtn title="이미지 복사"
+                        onClick={() => copyImageToClipboard(msg.fileUrl)}>
+                        <rect x="8.5" y="8.5" width="11" height="11" rx="2" />
+                        <path d="M15.5 5.5H6a1.5 1.5 0 0 0-1.5 1.5v9.5" />
+                      </ImgActBtn>
+                    )}
+                    <ImgActBtn title="저장"
+                      onClick={() => downloadImage(msg.fileUrl, msg.fileName)}>
+                      <path d="M12 4v11" /><path d="M7.5 11l4.5 4.5 4.5-4.5" /><path d="M5 19.5h14" />
+                    </ImgActBtn>
+                    <ImgActBtn title="새 창에서 열기"
+                      onClick={() => window.open(msg.fileUrl, '_blank')}>
+                      <path d="M14 5h5v5" /><path d="M19 5l-7.5 7.5" />
+                      <path d="M18 14v4.5A1.5 1.5 0 0 1 16.5 20h-10A1.5 1.5 0 0 1 5 18.5v-10A1.5 1.5 0 0 1 6.5 7H11" />
+                    </ImgActBtn>
+                  </div>
+                )}
+              </div>
             ) : (
               <div style={{ display:'flex', flexDirection:'column' }}>
                 {msg.replyTo && (
@@ -501,12 +617,104 @@ function Message({
           onReact={(emoji) => onReact?.(msg.id, emoji)}
           onReply={() => onReply?.(msg)}
           onCopy={() => {
+            // [CHANGE 2026-09-13] 이미지 메시지는 이미지 자체를 복사한다
+            if (isImage(msg.fileName) && msg.fileUrl) {
+              copyImageToClipboard(msg.fileUrl)
+              return
+            }
             const text = msg.content?.replace(/<[^>]+>/g, '') || msg.fileName || ''
             navigator.clipboard?.writeText(text)
           }}
           onClose={() => setShowPicker(false)}
         />
       )}
+    </div>
+    </>
+  )
+}
+
+/* ════════════════════════════════════════════════════════════
+   [NEW 2026-09-13] 첨부 일괄 다운로드 바
+   연속 파일 메시지 묶음 위에 1회 렌더. 서버가 ZIP 을 스트리밍한다.
+     POST /api/rooms/:roomId/files/zip { messageIds }
+   Content-Length 를 주므로 브라우저 다운로드 진행률이 표시된다.
+═══════════════════════════════════════════════════════════ */
+function FileGroupBar({ files, roomId, isMine, isMobile }) {
+  const [busy, setBusy] = useState(false)
+  const totalSize = files.reduce((a, m) => a + (Number(m.fileSize) || 0), 0)
+  const fmt = b =>
+    b >= 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)} MB`
+    : b >= 1024      ? `${Math.round(b / 1024)} KB`
+    : `${b} B`
+
+  const download = async () => {
+    if (busy) return
+    setBusy(true)
+    try {
+      const token = localStorage.getItem('at_token') || sessionStorage.getItem('at_token_s') || ''
+      const res = await fetch(`/talk/api/rooms/${roomId}/files/zip`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        credentials: 'include',
+        body: JSON.stringify({ messageIds: files.map(m => m.id) }),
+      })
+      if (!res.ok) {
+        let msg = '파일을 받지 못했습니다.'
+        try { msg = (await res.json())?.error || msg } catch (_) {}
+        window.dispatchEvent(new CustomEvent('at:toast', { detail: { msg, type: 'error' } }))
+        return
+      }
+      const blob = await res.blob()
+      const url  = URL.createObjectURL(blob)
+      const a    = document.createElement('a')
+      const cd   = res.headers.get('content-disposition') || ''
+      const m    = cd.match(/filename="([^"]+)"/)
+      a.href = url
+      a.download = m ? m[1] : 'attachments.zip'
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch (_) {
+      window.dispatchEvent(new CustomEvent('at:toast', {
+        detail: { msg: '다운로드에 실패했습니다. 잠시 후 다시 시도해 주세요.', type: 'error' } }))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div style={{
+      display: 'flex',
+      justifyContent: isMine ? 'flex-end' : 'flex-start',
+      paddingLeft: isMine ? 0 : 33,   // 아바타 폭(28) + gap(5) 만큼 들여쓰기
+      marginBottom: 5,
+    }}>
+      <div style={{
+        display: 'flex', alignItems: 'center', gap: 10,
+        maxWidth: isMobile ? '82%' : '62%',
+        background: 'var(--bg-surface)',
+        border: '0.5px solid var(--border)',
+        borderRadius: 9, padding: '6px 8px 6px 11px',
+      }}>
+        <span style={{ fontSize: 11.5, color: 'var(--text-2)', whiteSpace: 'nowrap' }}>
+          파일 {files.length}개 · {fmt(totalSize)}
+        </span>
+        <button onClick={download} disabled={busy}
+          style={{
+            display: 'flex', alignItems: 'center', gap: 4,
+            background: busy ? 'var(--text-4)' : 'var(--accent)',
+            color: '#fff', border: 'none', borderRadius: 7,
+            padding: '5px 11px', fontSize: 11.5, fontWeight: 600,
+            cursor: busy ? 'default' : 'pointer', whiteSpace: 'nowrap',
+          }}>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none"
+               stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 3v12" /><path d="M7 11l5 5 5-5" /><path d="M4 20h16" />
+          </svg>
+          {busy ? '준비 중...' : '전체 다운로드'}
+        </button>
+      </div>
     </div>
   )
 }
@@ -680,6 +888,34 @@ export default function MessageList({ searchQuery = '', maximized = false, onInv
     }
   })
 
+  // ── [NEW 2026-09-13] 첨부 일괄 다운로드 — 연속 파일 메시지 묶기 ──────
+  //   기준: 같은 발신자 + 연속된 file 메시지 + 앞 파일과 5분 이내 + 2개 이상.
+  //   사이에 텍스트/시스템 메시지가 끼면 묶음이 끊긴다.
+  //   묶음의 '첫' 항목에만 fileGroup 을 달아 상단 바 1개만 렌더한다.
+  //   파일 버블 자체는 접지 않고 전부 그대로 보여준다(리액션·답장·검색 하이라이트 유지).
+  {
+    const GROUP_GAP_MS = 5 * 60 * 1000
+    const isFileItem = it =>
+      it?.type === 'msg' && ((it.msg.type || it.msg.msg_type) === 'file')
+    const sid = m => (m.senderId ?? m.sender_id ?? '').toString()
+
+    let run = []
+    const flush = () => {
+      if (run.length >= 2) run[0].fileGroup = run.map(it => it.msg)
+      run = []
+    }
+    for (const it of allItems) {
+      if (!isFileItem(it)) { flush(); continue }
+      const prev = run[run.length - 1]
+      const contiguous = prev
+        && sid(prev.msg) === sid(it.msg)
+        && Math.abs(new Date(it.msg.createdAt) - new Date(prev.msg.createdAt)) <= GROUP_GAP_MS
+      if (prev && !contiguous) flush()
+      run.push(it)
+    }
+    flush()
+  }
+
   const items = q
     ? allItems.filter(item =>
         item.type === 'date' ||
@@ -801,6 +1037,8 @@ export default function MessageList({ searchQuery = '', maximized = false, onInv
               isGlobal={isGlobal}
               prevMsg={item.prev}
               nextMsg={item.next}
+              fileGroup={item.fileGroup}
+              roomId={currentRoom.id}
               onReact={handleReact}
               onReply={handleReply}
               onJumpToMessage={handleJumpToMessage}
@@ -837,6 +1075,8 @@ export default function MessageList({ searchQuery = '', maximized = false, onInv
       {/* 데스크톱: 메시지 호버 시 액션 보이게 */}
       <style>{`
         .at-msgs > div:hover .at-msg-actions { opacity: 1 !important; }
+        /* [NEW 2026-09-13] 이미지 호버 시에만 액션 버튼 노출 */
+        .at-imgwrap:hover .at-imgacts { opacity: 1 !important; }
       `}</style>
       </div>
     </div>

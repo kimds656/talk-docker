@@ -492,6 +492,14 @@ function PlusIconBtn({ onClick, title }) {
 
 /* [FIX NEW] 단체방 아이콘: 사내=파랑, 외부포함=황색 그룹 아이콘 */
 export function RoomAvatar({ room, users, currentUserId, onlineUsers }) {   // [CHANGE 2026-07-12] ChatManagePanel 에서 재사용 → export
+  if (room.isSelf) {   // 나와의 채팅 — 내 프로필, 온라인 점 없음
+    const me = users?.find(u => u.id === currentUserId) || { id: currentUserId, username: '나' }
+    return (
+      <div className="at-avw" style={{ position:'relative' }}>
+        <Avatar user={me} size={9.5} rounded="circle" keepColor />
+      </div>
+    )
+  }
   if (room.type === 'direct') {
     const otherId   = room.members?.find(id => id !== currentUserId)
     const otherUser = users?.find(u => u.id === otherId) || { id: otherId, username: room._displayName || '' }
@@ -575,6 +583,20 @@ export function RoomAvatar({ room, users, currentUserId, onlineUsers }) {   // [
   return <div className="at-avw">{icon}</div>
 }
 
+// [NEW 2026-09-17] 시스템/관리자 계정 판정 — 한 곳에서만 정의한다.
+//   서버 버전에 따라 내려오는 값이 달라서 네 가지를 모두 본다.
+//   · memberType 0 — 회원구분. server 1.0.1+231 이상이어야 0 이 그대로 내려온다
+//   · accountType 'system' — memberType 파생값
+//   · isAdmin — users.is_admin 플래그
+//   [경고] 회원사 이름(tenantName)으로 판정하지 말 것. 이름은 관리 화면에서 언제든
+//          바뀌고, 바뀌는 순간 시스템 계정 예외가 전부 조용히 풀린다.
+function isSystemUser(x) {
+  if (!x) return false
+  return Number(x.memberType) === 0
+    || x.accountType === 'system'
+    || x.isAdmin === true
+}
+
 function ScopeTag({ scope, memberType }) {
   const mt = Number(memberType)
   if (mt === 2 || mt === 9) return <span className="at-tag g">파트너</span>
@@ -643,6 +665,7 @@ function ChatPanel({ onSelectRoom, onNewDirect, onNewGroup, onExternalInvite, is
   }, [])
 
   function getRoomName(room) {
+    if (room.isSelf) return '나와의 채팅'
     if (room.type === 'direct') {
       const otherId   = room.members?.find(id => id !== user?.id)
       const otherUser = users.find(u => u.id === otherId)
@@ -654,6 +677,7 @@ function ChatPanel({ onSelectRoom, onNewDirect, onNewGroup, onExternalInvite, is
   }
 
   function getRoomScope(room) {
+    if (room.isSelf) return 'tenant'
     if (room.type === 'group') return room.scope || 'tenant'
     if (room.type === 'direct') {
       const otherId   = room.members?.find(id => id !== user?.id)
@@ -815,6 +839,19 @@ function ChatPanel({ onSelectRoom, onNewDirect, onNewGroup, onExternalInvite, is
           const ty = y._last?.createdAt || y.createdAt || y.created_at || 0
           return new Date(ty) - new Date(tx)
         }
+        // [NEW 2026-09-15] 정렬 기준과 무관한 고정 우선순위
+        //   1순위 회원구분 0 (시스템 — 관리자·ERP 알림 계정)
+        //   2순위 즐겨찾기
+        //   [경고] 아래 chatSort 분기보다 반드시 먼저 평가할 것. 이름순/안읽음순에서도 유지된다.
+        const isSystem = r => {
+          const ou = getOtherUser(r)
+          return isSystemUser(ou)
+        }
+        if (!!a.isSelf !== !!b.isSelf) return a.isSelf ? -1 : 1   // 나와의 채팅 항상 최상단
+        const sa = isSystem(a), sb = isSystem(b)
+        if (sa !== sb) return sa ? -1 : 1
+        const fva = a.favorite === true, fvb = b.favorite === true
+        if (fva !== fvb) return fva ? -1 : 1
         if (chatSort === 'name') {
           return (a._displayName || a.name || '').localeCompare(b._displayName || b.name || '', 'ko')
         }
@@ -1002,6 +1039,32 @@ function ChatPanel({ onSelectRoom, onNewDirect, onNewGroup, onExternalInvite, is
       )}
 
       <div className="at-clist">
+        {/* 나와의 채팅 진입 — 방이 아직 없을 때만 표시(생성 후엔 목록 최상단에 고정) */}
+        {!(rooms || []).some(r => r.isSelf) && !q && (
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                const room = await roomAPI.createSelf()
+                useStore.setState(s => {
+                  const has = (s.rooms || []).some(r => r.id === room.id)
+                  const nextRoom = { ...room, isSelf: true, status: undefined }
+                  return {
+                    rooms: has ? s.rooms : [nextRoom, ...(s.rooms || [])],
+                    openWindows: (s.openWindows || []).some(w => w.id === room.id)
+                      ? s.openWindows
+                      : [...(s.openWindows || []), { id: room.id, room: nextRoom }],
+                    focusedWindow: room.id,
+                  }
+                })
+              } catch (e) { console.error('[나와의 채팅]', e) }
+            }}
+            style={{ width:'100%', padding:'10px 14px', border:'none', background:'transparent',
+                     textAlign:'left', cursor:'pointer', color:'inherit', fontSize:13, fontWeight:600 }}
+          >
+            📝 나와의 채팅 시작
+          </button>
+        )}
         {filteredRooms.length === 0
           ? <EmptyState icon={MessageCircle} text="채팅방 없음" />
           : groupedRooms.map(group => (
@@ -1311,7 +1374,11 @@ function ContactProfileCard({ user: u, onStartDirect, onSendNote, onClose, isOnl
   const _isPrivate = !isSameTenant &&
     ((u.isExternalVisible ?? u.is_external_visible) === false)
   const hasKeepRelation = hasActiveRoom === true || hasClosedRoom === true || hasHostGroup === true
-  const isExtPrivate = _isPrivate && !hasKeepRelation
+  // [NEW 2026-09-17] 관리자·시스템 계정은 외부공개 제약을 받지 않는다.
+  //   버튼만 열어두면 '외부비공개 — 대화 불가' 뱃지와 문구가 남아 서로 어긋난다.
+  //   판정 자체에서 제외해 뱃지·문구·버튼이 함께 풀리게 한다.
+  const meIsSystem = isSystemUser(me)
+  const isExtPrivate = _isPrivate && !hasKeepRelation && !meIsSystem
 
   const handleBlock = () => {
     setConfirmDialog({
@@ -1542,18 +1609,35 @@ function ContactProfileCard({ user: u, onStartDirect, onSendNote, onClose, isOnl
           // [NEW 2026-07-14] 알림 발신 전용 계정(users.is_notify_sender) → 대화·쪽지·차단 모두 비활성
           //   시스템 알림을 보내기만 하는 계정 — 1:1 대화·쪽지·차단 대상이 아니다. (Flutter profile_sheet 와 동일 규칙)
           const isNotifySender = (u.isNotifySender ?? u.is_notify_sender) === true
+          // [NEW 2026-09-16] 시스템 계정(관리자 등) — 대화·쪽지는 열어 두고 차단만 막는다.
+          //   시스템 테넌트가 외부비공개여도 대화는 가능해야 하므로 isExtPrivate 에서 제외한다.
+          //   양방향 규칙 — 내가 시스템 계정일 때도 일반 사용자를 차단하지 않는다.
+          const isSystemAcct = isSystemUser(u) || meIsSystem
           // [NEW 2026-07-22] 재정리 #2/#3 — 외부비공개(관계 없음) → 대화/쪽지 비활성.
-          const isDisabled = isBlockedByMe || isBlockedByThem || isNotifySender || isExtPrivate
+          const isDisabled = isBlockedByMe || isBlockedByThem || isNotifySender
+            || (isExtPrivate && !isSystemAcct)
+          // 관리자는 협업 정책 대상이 아니다 — 서버가 구버전이어도 화면에서 막지 않는다
           const disabledTip = isNotifySender ? '알림 발신 전용 계정입니다'
             : isBlockedByMe ? '차단한 사용자입니다' : isBlockedByThem ? '상대방이 차단 중입니다'
             : isExtPrivate ? '상대방이 외부 비공개로 전환하여 새 대화를 시작할 수 없습니다' : ''
+          // [NEW 2026-09-16] 협업 정책으로 막힌 경우 — 대화/쪽지를 각각 판정하고 사유를 툴팁에 쓴다.
+          //   서버가 allowDirect/allowNote 를 안 내려주는 구버전이면 허용으로 간주한다.
+          //   주소록에 보이더라도 기능은 권한에 따르므로, 여기서만 막고 버튼은 남겨 둔다.
+          const noDirect = !meIsSystem && u.allowDirect === false
+          const noNote   = !meIsSystem && u.allowNote   === false
+          const directOff = isDisabled || noDirect
+          const noteOff   = isDisabled || noNote
+          const directTip = isDisabled ? disabledTip
+            : noDirect ? '협업 정책상 이 회원과 대화할 수 없습니다' : undefined
+          const noteTip   = isDisabled ? disabledTip
+            : noNote ? '협업 정책상 이 회원에게 쪽지를 보낼 수 없습니다' : undefined
           const items = [
-            { label:'대화', color:'#fff', iconColor: isDisabled ? '#90A4AE' : '#1A1A1A', border:'#D0D5DD', icon:(
+            { label:'대화', color:'#fff', iconColor: directOff ? '#90A4AE' : '#1A1A1A', border:'#D0D5DD', icon:(
               <svg width={compact?20:22} height={compact?20:22} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>
-            ), onClick: isDisabled ? null : handleDirectClick, tip: isDisabled ? disabledTip : undefined, dim: isDisabled },
-            { label:'쪽지', color:'#fff', iconColor: isDisabled ? '#90A4AE' : '#1A1A1A', border:'#D0D5DD', icon:(
+            ), onClick: directOff ? null : handleDirectClick, tip: directTip, dim: directOff },
+            { label:'쪽지', color:'#fff', iconColor: noteOff ? '#90A4AE' : '#1A1A1A', border:'#D0D5DD', icon:(
               <svg width={compact?20:22} height={compact?20:22} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><rect x="2" y="4" width="20" height="16" rx="2"/><polyline points="22,4 12,13 2,4"/></svg>
-            ), onClick: isDisabled ? null : () => { onSendNote?.(u); onClose() }, tip: isDisabled ? disabledTip : undefined, dim: isDisabled },
+            ), onClick: noteOff ? null : () => { onSendNote?.(u); onClose() }, tip: noteTip, dim: noteOff },
           ]
           // [NEW 2026-06-24] 차단/해제 — 사내 제외. 같은 줄 세 번째 버튼.
           if (!isSameTenant) {
@@ -1576,13 +1660,15 @@ function ContactProfileCard({ user: u, onStartDirect, onSendNote, onClose, isOnl
               }), tip: undefined, dim: false })
             } else {
               items.push({ label:'차단',
-                color: isNotifySender ? '#ECEFF1' : '#FEE2E2',
-                iconColor: isNotifySender ? '#90A4AE' : '#DC2626', icon:(
+                color: (isNotifySender || isSystemAcct) ? '#ECEFF1' : '#FEE2E2',
+                iconColor: (isNotifySender || isSystemAcct) ? '#90A4AE' : '#DC2626', icon:(
                 <svg width={compact?20:22} height={compact?20:22} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>
               // [NEW 2026-07-14] 알림 발신자는 차단 대상 아님 → 비활성(버튼 자체는 유지)
-              ), onClick: isNotifySender ? null : handleBlock,
-                 tip: isNotifySender ? disabledTip : undefined,
-                 dim: isNotifySender })
+              // [NEW 2026-09-16] 시스템 계정도 동일 — 차단 불가
+              ), onClick: (isNotifySender || isSystemAcct) ? null : handleBlock,
+                 tip: isSystemAcct ? '시스템 계정은 차단할 수 없습니다'
+                    : isNotifySender ? disabledTip : undefined,
+                 dim: isNotifySender || isSystemAcct })
             }
           }
           return items.map(btn => (
@@ -2077,9 +2163,11 @@ function ContactsPanel({ onStartDirect, onSendNote, sharedQ, onSharedQChange, on
                     String(r.ownerId ?? r.created_by ?? '') === String(user?.id ?? '') &&
                     (r.members || []).map(String).includes(String(u.id)))
                   const _rowKeepRel = _rowRealConvo || _rowHostGroup
+                  // [NEW 2026-09-17] 관리자·시스템 계정은 외부공개 제약 대상이 아니다(카드와 동일 규칙)
+                  const _rowMeIsSystem = isSystemUser(user)
                   const isRowExtPrivate = !_rowSameTenant &&
                     ((u.isExternalVisible ?? u.is_external_visible) === false) &&
-                    !_rowKeepRel
+                    !_rowKeepRel && !_rowMeIsSystem
                   // N뱃지: 협업(타사ERP·파트너·비회원)
                   // 1:1 방 없음(그룹초대만) OR 1:1 방 있지만 메시지 없음
                   const isCollab = String(u.tenantId) !== String(user?.tenantId) ||

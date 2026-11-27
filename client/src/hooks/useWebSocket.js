@@ -433,7 +433,93 @@ export default function useWebSocket() {
   const reconnectTimer    = useRef(null)
   const reconnectAttempts = useRef(0)   // [FIX 2026-04-28] 재연결 백오프 카운터
   const wsRef             = useRef(null)
+  // [NEW 2026-09-13] 서버가 '이 토큰으로는 안 된다' 고 명시한 경우 재연결을 영구 중단한다.
+  //   소켓 자체는 정상적으로 열리고 거부는 그 다음 단계(auth 메시지)에서 일어나므로,
+  //   전송 계층만 보는 재연결 로직은 이유를 모른 채 무한히 되돌아온다.
+  const authRejected      = useRef(false)
 
+
+  // ── 인증 완료 후 동기화 ──────────────────────────────────────
+  // [MOVE 2026-09-13] ws.onopen → auth_ok.
+  //   소켓 open 은 '연결됨' 일 뿐 '인증됨' 이 아니다. 서버가 auth 단계에서 거부하는
+  //   경우(비활성 계정 / 비활성 회원사 / 폐기 토큰) onopen 에서 REST 를 때리면
+  //   재연결 회차마다 403 이 쏟아진다. 인증이 확인된 뒤에만 실행한다.
+  function runPostAuthSync() {
+      // pending 그룹 초대 목록 복원 (토스트 없이 뱃지만)
+      fetch('/talk/api/invitations/pending', {
+        headers: { Authorization: `Bearer ${token}` }
+      }).then(r => r.json()).then(list => {
+        if (Array.isArray(list))
+          useStore.getState().setPendingInvitations?.(list)
+      }).catch(() => {})
+
+      // [v3 2026-05-07 5e] user_notifications 동기화 — 알림 배지 + 알림센터 데이터
+      fetch('/talk/api/notifications', {
+        headers: { Authorization: `Bearer ${token}` }
+      }).then(r => r.json()).then(data => {
+        // 서버 응답 형식: { items: [...], unreadCount: N } 또는 [...]
+        const list = Array.isArray(data) ? data : (data?.items || [])
+        useStore.getState().setUserNotifications?.(list)
+      }).catch(() => {})
+
+      // WS 연결 성공 시: 미읽음 카운트 동기화
+      // [FIX] 재연결마다 hasMissedNotifications 초기화
+      useStore.getState().setHasMissedNotifications(false)
+      // [FIX] currentRoom도 열린 방으로 처리해 unread 삭제 방지
+      useStore.setState(s => {
+        const unread = s.unread instanceof Map ? new Map(s.unread) : new Map(Object.entries(s.unread || {}))
+        const openIds = new Set([
+          ...(s.openWindows||[]).map(w => w.id),
+          ...(s.currentRoom?.id ? [s.currentRoom.id] : []),
+        ])
+        openIds.forEach(rid => unread.delete(rid))
+        return { unread }
+      })
+      // 1단계: 현재 열린 창은 즉시 배지 초기화 (재연결 시 덮어쓰기 방지)
+      useStore.setState(s => {
+        const unread = s.unread instanceof Map ? new Map(s.unread) : new Map(Object.entries(s.unread || {}))
+        const openIds = new Set((s.openWindows||[]).map(w => w.id))
+        openIds.forEach(rid => unread.delete(rid))
+        return { unread }
+      })
+      // 2단계: DB에서 닫힌 창(미열림 방)의 카운트만 적용
+      fetch('/talk/api/rooms/unread-counts', {
+        headers: { Authorization: `Bearer ${token}` }
+      }).then(r => r.json()).then(counts => {
+          console.log('서버 카운트:', counts)
+          console.log('hasMissedNotifications:', useStore.getState().hasMissedNotifications)
+          console.groupEnd()
+
+          // [FIX3] missed_notifications가 이미 처리됐으면 unread-counts 적용 건너뜀
+          if (useStore.getState().hasMissedNotifications) {
+            return
+          }
+          if (counts && typeof counts === 'object') {
+            useStore.setState(s => {
+              const unread = s.unread instanceof Map ? new Map(s.unread) : new Map(Object.entries(s.unread || {}))
+              const openIds = new Set((s.openWindows||[]).map(w => w.id))
+              Object.entries(counts).forEach(([rid, cnt]) => {
+                if (openIds.has(rid)) return
+                unread.set(rid, cnt)
+              })
+              return { unread }
+            })
+          }
+        }).catch(e => console.error('[UNREAD] onopen 오류:', e))
+
+      // WS 연결 성공 시: 알림 권한 선요청 + Push 구독 갱신
+      try {
+        const { canPush } = getPushSupport()
+        if (canPush) {
+          if (Notification.permission === 'default') {
+            Notification.requestPermission().catch(() => {})
+          }
+          if (Notification.permission === 'granted') {
+            subscribePush().catch(() => {})
+          }
+        }
+      } catch (_) {}
+  }
 
   // ── handleServerMessage — store 최신값 직접 참조, 단일 경로 ──
   function handleServerMessage(data) {
@@ -766,6 +852,63 @@ export default function useWebSocket() {
         break
       }
 
+      // [NEW 2026-09-13] 인증 성공 — 백오프 카운터는 '여기서' 초기화한다.
+      //   onopen 에서 초기화하면 소켓이 열린 것만으로 성공으로 간주되어,
+      //   서버가 auth 단계에서 거부·close 할 때 백오프가 영원히 증가하지 않는다.
+      //   (증상: 2초 간격 무한 재연결 + 매 회차 REST 호출 폭주)
+      case 'auth_ok': {
+        reconnectAttempts.current = 0
+        // 재연결 시 서버 pending 요청 최신화 (stale 방지) — 토스트 없이 뱃지만 갱신
+        //   [MOVE 2026-09-13] onopen → auth_ok. 인증되지 않은 연결에서 REST 를 때리지 않는다.
+        fetch('/talk/api/direct-requests/pending', {
+          headers: { Authorization: `Bearer ${token}` }
+        }).then(r => r.json()).then(list => {
+          if (Array.isArray(list))
+            useStore.getState().setPendingDirectRequests?.(list)
+        }).catch(() => {})
+        runPostAuthSync()
+        break
+      }
+
+      // [NEW 2026-09-13] 서버가 토큰을 강제 폐기한 경우(관리자 revoke-tokens, 분실 대응).
+      //   서버는 2026-07-30 부터 이 메시지를 보내고 있었으나 클라이언트에 케이스가 없어
+      //   무시되었고, 그 결과 재연결만 무한 반복되었다.
+      case 'force_logout': {
+        authRejected.current = true
+        clearTimeout(reconnectTimer.current)
+        try {
+          window._atLogoutFlag = true
+          localStorage.removeItem('at_token')
+          localStorage.removeItem('at_user')
+          sessionStorage.removeItem('at_token_s')
+          window._atLogoutFlag = false
+        } catch (_) {}
+        window.location.href = '/talk/login'
+        break
+      }
+
+      // [NEW 2026-09-13] 서버가 WS 인증을 거부한 경우.
+      //   tenant_inactive 는 사용 제한 페이지로, 그 외(account_inactive)는 로그인으로.
+      case 'auth_error': {
+        // 재연결 영구 중단 — 같은 토큰으로 다시 붙어도 결과는 같다
+        authRejected.current = true
+        clearTimeout(reconnectTimer.current)
+        try {
+          window._atLogoutFlag = true
+          localStorage.removeItem('at_token')
+          localStorage.removeItem('at_user')
+          sessionStorage.removeItem('at_token_s')
+          window._atLogoutFlag = false
+        } catch (_) {}
+        if (data.reason === 'tenant_inactive') {
+          window.location.href =
+            `/talk/restricted?tenant=${encodeURIComponent(data.tenantName || '')}`
+        } else {
+          window.location.href = '/talk/login'
+        }
+        break
+      }
+
       case 'online_users':
         setOnlineUsers(data.users)
         // [NEW 2026-04-24] 상태 맵도 함께 동기화
@@ -836,6 +979,27 @@ export default function useWebSocket() {
           try {
             if (window.__msgDelRefetchTimer) clearTimeout(window.__msgDelRefetchTimer)
             window.__msgDelRefetchTimer = setTimeout(() => {
+              roomAPI.list().then(fresh => {
+                if (fresh) useStore.getState().setRooms(fresh)
+              }).catch(() => {})
+            }, 400)
+          } catch (_) {}
+        }
+        break
+      }
+
+      // [NEW 2026-09-15] 메시지 편집 브로드캐스트 수신 → 모든 탭/창에 동기화
+      case 'msg_edited': {
+        const eMsgId = data.messageId || data.msgId
+        if (eMsgId) {
+          window.dispatchEvent(new CustomEvent('at:msgEdited', {
+            detail: { msgId: eMsgId, roomId: data.roomId, content: data.content,
+                      editedAt: data.editedAt, sourceWinId: null }
+          }))
+          // 방 목록의 lastMessage 도 바뀔 수 있어 재조회 (삭제와 동일 규약, 디바운스 400ms)
+          try {
+            if (window.__msgEditRefetchTimer) clearTimeout(window.__msgEditRefetchTimer)
+            window.__msgEditRefetchTimer = setTimeout(() => {
               roomAPI.list().then(fresh => {
                 if (fresh) useStore.getState().setRooms(fresh)
               }).catch(() => {})
@@ -1150,6 +1314,12 @@ export default function useWebSocket() {
         }
         break
       }
+
+      // [p3 2026-10-01] 파트너 초대 수신 / 상태 변경(승인·거절) → 초대함 갱신
+      case 'external_invite_received':
+      case 'external_invite_updated':
+        window.dispatchEvent(new CustomEvent('at:invite:refresh'))
+        break
 
       case 'room_renamed':
         useStore.setState(s => ({
@@ -2662,91 +2832,11 @@ export default function useWebSocket() {
           try { ws.send(JSON.stringify({ type: 'set_status', status: 'background' })) } catch {}
         }
         setWs(ws)
-        reconnectAttempts.current = 0
+        // [FIX 2026-09-13] reconnectAttempts 초기화와 pending 조회를 auth_ok 로 옮겼다.
+        //   소켓 open 은 '연결됨' 일 뿐 '인증됨' 이 아니다.
         // 서버 상태 브로드캐스트
         window.dispatchEvent(new CustomEvent('at:ws:status', { detail: { status: 'connected' } }))
-        // 재연결 시 서버 pending 요청 최신화 (stale 방지) — 토스트 없이 뱃지만 갱신
-        fetch('/talk/api/direct-requests/pending', {
-          headers: { Authorization: `Bearer ${token}` }
-        }).then(r => r.json()).then(list => {
-          if (Array.isArray(list))
-            useStore.getState().setPendingDirectRequests?.(list)
-        }).catch(() => {})
 
-        // pending 그룹 초대 목록 복원 (토스트 없이 뱃지만)
-        fetch('/talk/api/invitations/pending', {
-          headers: { Authorization: `Bearer ${token}` }
-        }).then(r => r.json()).then(list => {
-          if (Array.isArray(list))
-            useStore.getState().setPendingInvitations?.(list)
-        }).catch(() => {})
-
-        // [v3 2026-05-07 5e] user_notifications 동기화 — 알림 배지 + 알림센터 데이터
-        fetch('/talk/api/notifications', {
-          headers: { Authorization: `Bearer ${token}` }
-        }).then(r => r.json()).then(data => {
-          // 서버 응답 형식: { items: [...], unreadCount: N } 또는 [...]
-          const list = Array.isArray(data) ? data : (data?.items || [])
-          useStore.getState().setUserNotifications?.(list)
-        }).catch(() => {})
-
-        // WS 연결 성공 시: 미읽음 카운트 동기화
-        // [FIX] 재연결마다 hasMissedNotifications 초기화
-        useStore.getState().setHasMissedNotifications(false)
-        // [FIX] currentRoom도 열린 방으로 처리해 unread 삭제 방지
-        useStore.setState(s => {
-          const unread = s.unread instanceof Map ? new Map(s.unread) : new Map(Object.entries(s.unread || {}))
-          const openIds = new Set([
-            ...(s.openWindows||[]).map(w => w.id),
-            ...(s.currentRoom?.id ? [s.currentRoom.id] : []),
-          ])
-          openIds.forEach(rid => unread.delete(rid))
-          return { unread }
-        })
-        // 1단계: 현재 열린 창은 즉시 배지 초기화 (재연결 시 덮어쓰기 방지)
-        useStore.setState(s => {
-          const unread = s.unread instanceof Map ? new Map(s.unread) : new Map(Object.entries(s.unread || {}))
-          const openIds = new Set((s.openWindows||[]).map(w => w.id))
-          openIds.forEach(rid => unread.delete(rid))
-          return { unread }
-        })
-        // 2단계: DB에서 닫힌 창(미열림 방)의 카운트만 적용
-        fetch('/talk/api/rooms/unread-counts', {
-          headers: { Authorization: `Bearer ${token}` }
-        }).then(r => r.json()).then(counts => {
-            console.log('서버 카운트:', counts)
-            console.log('hasMissedNotifications:', useStore.getState().hasMissedNotifications)
-            console.groupEnd()
-
-            // [FIX3] missed_notifications가 이미 처리됐으면 unread-counts 적용 건너뜀
-            if (useStore.getState().hasMissedNotifications) {
-              return
-            }
-            if (counts && typeof counts === 'object') {
-              useStore.setState(s => {
-                const unread = s.unread instanceof Map ? new Map(s.unread) : new Map(Object.entries(s.unread || {}))
-                const openIds = new Set((s.openWindows||[]).map(w => w.id))
-                Object.entries(counts).forEach(([rid, cnt]) => {
-                  if (openIds.has(rid)) return
-                  unread.set(rid, cnt)
-                })
-                return { unread }
-              })
-            }
-          }).catch(e => console.error('[UNREAD] onopen 오류:', e))
-
-        // WS 연결 성공 시: 알림 권한 선요청 + Push 구독 갱신
-        try {
-          const { canPush } = getPushSupport()
-          if (canPush) {
-            if (Notification.permission === 'default') {
-              Notification.requestPermission().catch(() => {})
-            }
-            if (Notification.permission === 'granted') {
-              subscribePush().catch(() => {})
-            }
-          }
-        } catch (_) {}
       }
 
       ws.onmessage = (e) => {
@@ -2759,6 +2849,11 @@ export default function useWebSocket() {
       ws.onclose = () => {
         setWs(null)
         wsRef.current = null
+        // [NEW 2026-09-13] 서버가 인증을 거부했다면 재연결하지 않는다.
+        if (authRejected.current) {
+          window.dispatchEvent(new CustomEvent('at:ws:status', { detail: { status: 'rejected' } }))
+          return
+        }
         // 서버 상태 브로드캐스트
         window.dispatchEvent(new CustomEvent('at:ws:status', { detail: { status: 'reconnecting' } }))
         //   기존: setTimeout(connect, 0) — 즉시 재시도 → DNS 실패/네트워크 장애 시
@@ -2774,6 +2869,7 @@ export default function useWebSocket() {
 
     // 탭 포커스 시 연결 끊긴 경우 즉시 재연결 (백오프 무시 — 사용자 액션이므로)
     const onFocus = () => {
+      if (authRejected.current) return   // [NEW 2026-09-13]
       if (!wsRef.current || wsRef.current.readyState === WebSocket.CLOSED) {
         clearTimeout(reconnectTimer.current)
         reconnectAttempts.current = 0  // 사용자 포커스 = 즉시 재시도 의도

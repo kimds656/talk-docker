@@ -6,6 +6,11 @@
 // - 주소록 탭 (전체/대기중) + 필터칩 반영
 // - 상태 메시지 프리셋 및 자동해제 반영
 // - 메모 섹션 → 상태 메시지로 교체
+// 수정: 2026-09-01 — 앱 설치 화면 개편
+// - 안드로이드 / iOS / 데스크톱 을 탭으로 분리 (세로 스크롤 제거)
+// - iOS 오픈 → 설치 가능 모드로 전환 (QR + App Store 버튼 활성화)
+// - APP_STORE_URL 실제 ID(6777901864) 반영 — Unlisted 배포도 동일 URL 사용
+// - PLAY_STORE_URL 패키지명 정정 (com.kfs.assettalk → com.kfs.assettalk.app)
 
 import { useState } from 'react'
 import { APP_VERSION_FULL } from '../../version'
@@ -47,7 +52,7 @@ const SECTIONS = [
       },
       {
         q: 'ERP 연동 (사내 회원 로그인)',
-        a: `ERP에 등록된 임직원은 별도 가입 없이 ERP 이메일·비밀번호로 로그인합니다.\n\n• 신규 입사자: 다음 동기화 후 자동 활성화\n• 동기화: 매일 01:00 · 13:00 자동 실행\n• 퇴사자: ERP 퇴사 처리 후 다음 동기화 시 자동 비활성화\n\n※ 환경설정 → 보안에서 엣셋톡(assetTalk) 내 비밀번호를 별도로 변경할 수 있습니다.`
+        a: `ERP에 등록된 임직원은 별도 가입 없이 ERP 이메일·비밀번호로 로그인합니다.\n\n• 신규 입사자: 다음 동기화 후 자동 활성화\n• 동기화: 매일 01:00 · 13:00 자동 실행\n• 퇴사자: ERP 퇴사 처리 후 다음 동기화 시 자동 비활성화\n\n※ 비밀번호는 ERP 계정과 동일하게 유지됩니다. 변경은 ERP 시스템에서 진행해 주세요.`
       },
       {
         q: '파트너 회원 초대 · 가입',
@@ -295,11 +300,21 @@ function PlatformQR({ src, alt }) {
 }
 
 function QRSection() {
+  // [NEW 2026-09-01] 플랫폼 탭 — 접속 기기에 맞는 탭을 기본 선택 (PC는 android)
+  const [tab, setTab] = useState(() => {
+    if (typeof navigator === 'undefined') return 'android'
+    const ua = navigator.userAgent || ''
+    if (/iPhone|iPad|iPod/i.test(ua)) return 'ios'
+    if (/Android/i.test(ua))          return 'android'
+    return 'android'   // ← PC 기본값. 'desktop' 으로 바꾸면 데스크톱 탭이 먼저 열림
+  })
+
   const qrAndroid = `${import.meta.env.BASE_URL}qr-android.png`
   const qrIos     = `${import.meta.env.BASE_URL}qr-ios.png`
   // 스토어/다운로드 링크 — MobileAppRedirect.jsx 와 동일하게 유지
-  const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=com.kfs.assettalk'
-  const APP_STORE_URL  = 'https://apps.apple.com/app/idXXXXXXXXX'   // TODO: 실제 App Store ID 로 교체
+  const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=com.kfs.assettalk.app'
+  // [CHANGE 2026-09-01] Unlisted App Distribution 도 App Store 정식 등록 상태이므로 표준 URL 사용
+  const APP_STORE_URL  = 'https://apps.apple.com/app/id6777901864'
   const DESKTOP_URL    = '/talk/public/downloads/Desktop-assetTalk.exe'
   // [NEW 2026-07-15] 무설치(압축 해제형) 배포본 — 설치 권한이 없거나 exe 실행이 차단된 환경용
   const DESKTOP_ZIP_URL = '/talk/public/downloads/Desktop-assetTalk.zip'
@@ -318,13 +333,16 @@ function QRSection() {
     border:`1px solid ${color}` })
   const hint   = { fontSize:12, color:'var(--text-3)', textAlign:'center', lineHeight:1.7, margin:'12px 0 0' }
   const pwa    = { fontSize:11.5, color:'var(--text-4)', textAlign:'center', lineHeight:1.6, margin:'8px 0 0' }
-  // [2026-07-06] 안드로이드·iOS 오픈 전 — 비활성 처리용 스타일
-  const soonBadge = { marginLeft:'auto', fontSize:10.5, fontWeight:600, padding:'2px 8px', borderRadius:20,
-    background:'var(--search-bg)', color:'var(--text-4)', border:'.5px solid var(--border)' }
-  const disabledBtn = { display:'flex', alignItems:'center', justifyContent:'center', gap:9, width:'100%',
-    boxSizing:'border-box', padding:'11px 14px', borderRadius:10, marginTop:12,
-    background:'var(--search-bg)', color:'var(--text-4)', fontSize:13, fontWeight:600,
-    border:'.5px solid var(--border)', cursor:'not-allowed' }
+  // [NEW 2026-09-01] 플랫폼 탭바 — 세그먼트 컨트롤 스타일
+  const tabBar = { display:'grid', gridTemplateColumns:'repeat(3, minmax(0,1fr))', gap:5,
+    background:'var(--search-bg)', padding:4, borderRadius:11, marginBottom:14 }
+  const tabBtn = (on) => ({ display:'flex', alignItems:'center', justifyContent:'center', gap:6,
+    padding:'9px 6px', border:'none', borderRadius:8, cursor:'pointer',
+    background: on ? 'var(--bg-surface, #fff)' : 'transparent',
+    boxShadow:  on ? '0 0 0 .5px var(--border)' : 'none',
+    color:      on ? 'var(--text-1)' : 'var(--text-3)',
+    fontSize:12.5, fontWeight: on ? 700 : 500, fontFamily:'inherit',
+    transition:'background .12s, color .12s' })
 
   const QR = ({ src, alt }) => <PlatformQR src={src} alt={alt} />
 
@@ -341,42 +359,65 @@ function QRSection() {
   return (
     <div style={{ padding:'20px 16px', display:'flex', flexDirection:'column', gap:14 }}>
 
-      {/* [CHANGE 2026-07-21] 1. 안드로이드 — 오픈 (활성) */}
-      <div style={card}>
-        <div style={head('#01875F')}>{ANDROID_ICON} 1. 안드로이드 (Android)</div>
-        <QR src={qrAndroid} alt="Android 설치 QR" />
-        <p style={hint}>휴대폰 카메라로 QR을 스캔하여 설치하세요.</p>
+      {/* [NEW 2026-09-01] 플랫폼 탭바 */}
+      <div style={tabBar} role="tablist">
+        <button type="button" role="tab" aria-selected={tab === 'android'}
+          onClick={() => setTab('android')} style={tabBtn(tab === 'android')}>
+          {ANDROID_ICON} 안드로이드
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'ios'}
+          onClick={() => setTab('ios')} style={tabBtn(tab === 'ios')}>
+          {APPLE_ICON} iOS
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'desktop'}
+          onClick={() => setTab('desktop')} style={tabBtn(tab === 'desktop')}>
+          {DESKTOP_ICON} 데스크톱
+        </button>
       </div>
 
-      {/* 2. iOS — 오픈 예정 (비활성) */}
-      <div style={card} aria-disabled="true">
-        <div style={head('#0B0B0B')}>{APPLE_ICON} 2. iOS (iPhone · iPad)
-          <span style={soonBadge}>오픈 예정</span>
+      {/* 안드로이드 — 오픈 (활성) */}
+      {tab === 'android' && (
+        <div style={card}>
+          <div style={head('#01875F')}>{ANDROID_ICON} 안드로이드 (Android)</div>
+          <QR src={qrAndroid} alt="Android 설치 QR" />
+          <p style={hint}>휴대폰 카메라로 QR을 스캔하여 설치하세요.</p>
+          <a href={PLAY_STORE_URL} target="_blank" rel="noreferrer" style={btnOutline('#01875F')}>
+            {ANDROID_ICON} Play 스토어에서 열기
+          </a>
         </div>
-        <div style={{ opacity:0.5, pointerEvents:'none', filter:'grayscale(0.5)' }}>
-          <QR src={null} alt="iOS 설치 QR" />
-        </div>
-        <div style={disabledBtn}>{APPLE_ICON} App Store — 출시 준비 중</div>
-        <p style={{ ...hint, color:'var(--text-4)' }}>정식 오픈 후 이용하실 수 있습니다.</p>
-      </div>
+      )}
 
-      {/* 3. Desktop — 설치 파일 다운로드 */}
-      <div style={card}>
-        <div style={head('var(--accent)')}>{DESKTOP_ICON} 3. 데스크톱 (Windows)</div>
-        {/* [CHANGE 2026-07-15] exe · zip 두 버튼을 가로로 나란히 배치 */}
-        <div style={{ display:'flex', gap:9, marginTop:12 }}>
-          <a href={DESKTOP_URL} download style={{ ...btn('var(--accent)'), marginTop:0, flex:1 }}>
-            {DESKTOP_ICON} 설치본 (.exe)
-          </a>
-          {/* 압축본(zip) 배포본 — 설치 권한 없는 PC / exe 차단 환경 대비 */}
-          <a href={DESKTOP_ZIP_URL} download style={{ ...btnOutline('var(--accent)'), marginTop:0, flex:1 }}>
-            {DESKTOP_ICON} 압축본 (.zip)
+      {/* [CHANGE 2026-09-01] iOS — 오픈 (활성) */}
+      {tab === 'ios' && (
+        <div style={card}>
+          <div style={head('#0B0B0B')}>{APPLE_ICON} iOS (iPhone · iPad)</div>
+          <QR src={qrIos} alt="iOS 설치 QR" />
+          <p style={hint}>휴대폰 카메라로 QR을 스캔하여 설치하세요.</p>
+          <a href={APP_STORE_URL} target="_blank" rel="noreferrer" style={btnOutline('#0B0B0B')}>
+            {APPLE_ICON} App Store에서 열기
           </a>
         </div>
-        <p style={hint}>설치본(.exe)은 실행하면 자동 설치됩니다.<br/>
-          압축본(.zip)은 압축을 푼 뒤 폴더 안의 실행 파일로 바로 사용할 수 있습니다.</p>
-        <p style={pwa}>또는 Chrome 주소창 우측의 설치 아이콘으로 웹앱 설치 가능</p>
-      </div>
+      )}
+
+      {/* Desktop — 설치 파일 다운로드 */}
+      {tab === 'desktop' && (
+        <div style={card}>
+          <div style={head('var(--accent)')}>{DESKTOP_ICON} 데스크톱 (Windows)</div>
+          {/* [CHANGE 2026-07-15] exe · zip 두 버튼을 가로로 나란히 배치 */}
+          <div style={{ display:'flex', gap:9, marginTop:12 }}>
+            <a href={DESKTOP_URL} download style={{ ...btn('var(--accent)'), marginTop:0, flex:1 }}>
+              {DESKTOP_ICON} 설치본 (.exe)
+            </a>
+            {/* 압축본(zip) 배포본 — 설치 권한 없는 PC / exe 차단 환경 대비 */}
+            <a href={DESKTOP_ZIP_URL} download style={{ ...btnOutline('var(--accent)'), marginTop:0, flex:1 }}>
+              {DESKTOP_ICON} 압축본 (.zip)
+            </a>
+          </div>
+          <p style={hint}>설치본(.exe)은 실행하면 자동 설치됩니다.<br/>
+            압축본(.zip)은 압축을 푼 뒤 폴더 안의 실행 파일로 바로 사용할 수 있습니다.</p>
+          <p style={pwa}>또는 Chrome 주소창 우측의 설치 아이콘으로 웹앱 설치 가능</p>
+        </div>
+      )}
 
       {/* 약관·정책 링크 */}
       <div style={{ display:'flex', alignItems:'center', justifyContent:'center', gap:14, width:'100%',

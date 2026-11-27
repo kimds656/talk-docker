@@ -15,6 +15,7 @@ const STATUS_META = {
   expired:   { label: '만료',     bg: '#f8fafc', fg: '#64748b', bd: '#e2e8f0' },
   accepted:  { label: '수락함',   bg: '#f0fdf4', fg: '#15803d', bd: '#bbf7d0' },
   rejected:  { label: '거절',     bg: '#fef2f2', fg: '#b91c1c', bd: '#fecaca' },
+  declined:  { label: '거절',     bg: '#fef2f2', fg: '#b91c1c', bd: '#fecaca' },   // [p3] 파트너 초대 거절
   blocked:   { label: '차단',     bg: '#fef2f2', fg: '#b91c1c', bd: '#fecaca' },
   cancelled: { label: '취소됨',   bg: '#f8fafc', fg: '#64748b', bd: '#e2e8f0' },
   withdrawn: { label: '회수',     bg: '#f8fafc', fg: '#64748b', bd: '#e2e8f0' },
@@ -83,7 +84,10 @@ export default function InviteBox({ kind = 'sent', onAcceptDirect }) {
         .map(r => ({
           id:        r.id,
           email:     r.email || r.inviteeEmail || '-',
-          status:    r.isExpired && r.status === 'pending' ? 'expired' : (r.status || 'pending'),
+          status:    r.status === 'declined' ? 'declined'
+                   : r.isExpired && r.status === 'pending' ? 'expired' : (r.status || 'pending'),
+          isMember:  !!r.inviteeIsMember,   // [p3] 회원 수신자 표시
+          declinedAt: r.declinedAt || null,
           createdAt: r.createdAt,
           expiresAt: r.expiresAt,
           usedAt:    r.usedAt || null,
@@ -100,16 +104,15 @@ export default function InviteBox({ kind = 'sent', onAcceptDirect }) {
   const loadRecv = useCallback(async () => {
     setLoading(true)
     try {
-      const data = await http.get('/direct-requests/received').catch(() => [])
+      // [p3 2026-10-01] 받은함 = 내 이메일로 온 파트너 초대 (1:1 요청 pending 은 폐지됨)
+      const data = await http.get('/external-invites/received').catch(() => [])
       const list = (Array.isArray(data) ? data : []).map(r => ({
         id:        r.id,
-        rid:       r.requesterId,
-        name:      r.requesterName || '-',
-        tenant:    r.requesterTenant || '',
-        status:    r.status === 'accepted' ? 'accepted'
-                 : r.status === 'rejected' ? 'rejected'
-                 : r.status === 'blocked'  ? 'blocked'
-                 : r.status === 'cancelled' ? 'cancelled' : 'pending',
+        rid:       r.inviterId,
+        name:      r.inviterName || '-',
+        // 그룹방 지정 초대면 방 이름을 소속 뒤에 표시
+        tenant:    [r.inviterTenant, r.roomName ? `${r.roomName} 방 초대` : ''].filter(Boolean).join(' · '),
+        status:    r.status || 'pending',   // pending | accepted | declined | expired
         createdAt:   r.createdAt,
         respondedAt: r.respondedAt || null,
       }))
@@ -135,31 +138,29 @@ export default function InviteBox({ kind = 'sent', onAcceptDirect }) {
     return () => window.removeEventListener('at:invite:refresh', h)
   }, [isSent])
 
+  /* ── [p3] 승인 / 거절 ── */
+  const [busyId, setBusyId] = useState(null)
+  const respond = async (row, action) => {
+    if (busyId) return
+    if (action === 'decline' && !window.confirm(`${row.name}님의 초대를 거절할까요?`)) return
+    setBusyId(row.id)
+    try {
+      const r = await http.post(`/external-invites/${row.id}/${action}`)
+      if (action === 'accept' && r?.roomId) {
+        window.dispatchEvent(new CustomEvent('at:room:openById', { detail: { roomId: r.roomId } }))
+      }
+    } catch (e) {
+      window.alert(e?.message || '처리하지 못했습니다.')
+    } finally {
+      setBusyId(null)
+      setTick(v => v + 1)
+    }
+  }
+
   /* ── 받은 초대: 서버 이력 + store 미응답 병합(서버 미반영분 보정) ── */
   const recvMerged = useMemo(() => {
     if (isSent) return []
-    const seen = new Set(recvRows.map(r => String(r.rid)))
-    const extra = pendingDirectRequests
-      .filter(req => (req.target_id ?? req.targetId) === user?.id)
-      .map(req => {
-        const rid = req.requester_id ?? req.requesterId
-        const ru  = users.find(u => u.id === rid)
-        return { req, ru, rid }
-      })
-      .filter(({ ru, rid }) => !seen.has(String(rid)) && ru &&
-        (Number(ru.memberType) === 2 || Number(ru.memberType) === 9))
-      .map(({ req, ru, rid }) => ({
-        id:        `local_${req.id ?? rid}`,
-        rid,
-        name:      req.requester_name || ru?.username || '-',
-        tenant:    ru?.tenantName || '',
-        status:    'pending',
-        createdAt: req.created_at || req.createdAt,
-        respondedAt: null,
-        _raw:      req,
-      }))
-    return [...recvRows, ...extra]
-      .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
+    return recvRows   // [p4] 파트너 초대만 표시 — 1:1 요청(pending) 병합 중단
   }, [isSent, recvRows, pendingDirectRequests, users, user])
 
   const list = isSent ? rows : recvMerged
@@ -225,6 +226,10 @@ export default function InviteBox({ kind = 'sent', onAcceptDirect }) {
                 <div style={{ fontSize: 13, color: 'var(--text-1)', overflow: 'hidden',
                   textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {isSent ? row.email : row.name}
+                  {isSent && row.isMember && (
+                    <span style={{ marginLeft: 6, fontSize: 10.5, padding: '1px 6px', borderRadius: 6,
+                      background: '#f1f5f9', color: '#475569' }}>회원</span>
+                  )}
                 </div>
                 <div style={{ fontSize: 11.5, color: 'var(--text-3)', marginTop: 2,
                   overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -233,7 +238,9 @@ export default function InviteBox({ kind = 'sent', onAcceptDirect }) {
                         ? `참여 ${fmt(row.usedAt)}`
                         : row.expiresAt ? `만료 ${fmt(row.expiresAt)}` : '')
                     : (row.status === 'accepted' && row.respondedAt
-                        ? `${row.tenant ? row.tenant + ' · ' : ''}수락 ${fmt(row.respondedAt)}`
+                        ? `${row.tenant ? row.tenant + ' · ' : ''}승인 ${fmt(row.respondedAt)}`
+                        : row.status === 'declined' && row.respondedAt
+                        ? `${row.tenant ? row.tenant + ' · ' : ''}거절 ${fmt(row.respondedAt)}`
                         : row.tenant)}
                 </div>
               </div>
@@ -255,14 +262,22 @@ export default function InviteBox({ kind = 'sent', onAcceptDirect }) {
                 </button>
               )}
 
-              {/* 받은함: 수락 */}
+              {/* 받은함: [p3] 거절 / 승인 */}
               {!isSent && row.status === 'pending' && (
-                <button onClick={() => onAcceptDirect?.(row._raw || { id: row.id, requesterId: row.rid })}
-                  style={{ height: 26, padding: '0 10px', border: 'none', borderRadius: 6,
-                    background: 'var(--accent)', color: '#fff', fontSize: 12, fontWeight: 600,
-                    cursor: 'pointer', fontFamily: 'inherit', flexShrink: 0 }}>
-                  수락
-                </button>
+                <>
+                  <button onClick={() => respond(row, 'decline')} disabled={busyId === row.id}
+                    style={{ height: 26, padding: '0 10px', border: '0.5px solid var(--border-s)', borderRadius: 6,
+                      background: 'transparent', color: 'var(--text-2)', fontSize: 12,
+                      cursor: 'pointer', fontFamily: 'inherit', flexShrink: 0 }}>
+                    거절
+                  </button>
+                  <button onClick={() => respond(row, 'accept')} disabled={busyId === row.id}
+                    style={{ height: 26, padding: '0 10px', border: 'none', borderRadius: 6,
+                      background: 'var(--accent)', color: '#fff', fontSize: 12, fontWeight: 600,
+                      cursor: 'pointer', fontFamily: 'inherit', flexShrink: 0 }}>
+                    승인
+                  </button>
+                </>
               )}
               {!isSent && row.status !== 'pending' && <span style={{ width: 13 }} />}
             </div>

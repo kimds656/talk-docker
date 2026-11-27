@@ -66,6 +66,14 @@ export default function ErpInviteModal({ onClose, onInvited, mode = 'modal' }) {
   const [submitting, setSubmitting] = useState(false)
   const [error, setError]       = useState(null)
   const debounceRef = useRef(null)
+  // [NEW 2026-09-15] 상호주의 안내 — 내가 외부 비공개면 타사 회원이 조회되지 않는다.
+  //   서버가 목록에서 제외하므로, 빈 목록을 장애로 오인하지 않도록 이유를 표시한다.
+  const meHidden = useStore(st => {
+    const me = st.user
+    if (!me) return false
+    if (Number(me.memberType) === 0 || me.isAdmin === true) return false
+    return (me.isExternalVisible === false) || (me.tenantExternalVisible === false)
+  })
 
   // 데이터 로드 (q 변경 시 디바운스 300ms)
   const fetchInvitable = useCallback(async (keyword) => {
@@ -388,7 +396,9 @@ export default function ErpInviteModal({ onClose, onInvited, mode = 'modal' }) {
             <div style={{ padding: '30px 16px', textAlign: 'center', color: 'var(--text-4)', fontSize: 11, lineHeight: 1.6 }}>
               {q
                 ? <>"{q}" 결과 없음</>
-                : <>검색 결과가 없습니다.<br/>이미 등록된 사용자이거나 검색 권한이 없습니다.</>}
+                : meHidden
+                  ? <>내 정보 외부 공개가 꺼져 있어 사내·시스템 계정만 조회됩니다.<br/>환경설정에서 공개로 바꾸면 타사 회원을 찾을 수 있습니다.</>
+                  : <>검색 결과가 없습니다.<br/>이미 등록된 사용자이거나 검색 권한이 없습니다.</>}
             </div>
           )}
           {/* 전체선택 헤더 — [NEW 2026-06-30] 회색 띠 + 원형 체크. 범위=현재 필터 결과 */}
@@ -632,8 +642,11 @@ export default function ErpInviteModal({ onClose, onInvited, mode = 'modal' }) {
             <div style={{ padding: '40px 20px', textAlign: 'center', color: 'var(--text-4)', fontSize: 12, lineHeight: 1.6 }}>
               {q
                 ? <>"{q}" 에 해당하는 사용자가 없습니다.</>
-                : <>검색 결과가 없습니다.<br/>
-                    이미 초대된 사용자이거나, 협업 정책상 초대가 제한된 그룹입니다.</>}
+                : meHidden
+                  ? <>내 정보 외부 공개가 꺼져 있어 사내·시스템 계정만 조회됩니다.<br/>
+                      환경설정에서 공개로 바꾸면 타사 회원을 찾을 수 있습니다.</>
+                  : <>검색 결과가 없습니다.<br/>
+                      이미 초대된 사용자이거나, 협업 정책상 초대가 제한된 그룹입니다.</>}
             </div>
           )}
           {/* [FIX 2026-06-30] 테넌트 그룹 헤더 제거 → 이름순 평면 목록 */}

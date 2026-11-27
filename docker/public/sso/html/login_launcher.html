@@ -187,8 +187,9 @@
   </div>
   <!-- 오류 영역 -->
   <div id="area-error" class="hidden">
-    <div class="status-title">로그인 실패</div>
+    <div class="status-title" id="error-title">로그인 실패</div>
     <div id="error-msg" class="error-msg-box"></div>
+    <button id="btn-retry" class="btn btn-open hidden" style="margin-right:6px" onclick="retryLogin()">다시 시도</button>
     <button class="btn btn-error" onclick="closeWindow()">닫기</button>
   </div>
 </div>
@@ -303,9 +304,20 @@
     document.getElementById('area-error').classList.toggle('hidden', state !== 'error')
     document.getElementById('area-popup').classList.toggle('hidden', state !== 'popup')
   }
-  function showError(msg) {
+  // retryable=true 는 'tmp_token 이 아직 소진되지 않은' 경우에만 준다.
+  //   서버는 토큰 조회 성공 즉시 DELETE 하므로, 응답을 받은 뒤의 실패는 재시도 불가.
+  //   fetch 자체가 실패(네트워크/타임아웃)했다면 요청이 서버에 닿지 않았으므로 토큰이 살아 있다.
+  function showError(msg, retryable) {
     document.getElementById('error-msg').textContent = msg
+    document.getElementById('error-title').textContent =
+      retryable ? '연결하지 못했습니다' : '로그인 실패'
+    document.getElementById('btn-retry').classList.toggle('hidden', !retryable)
     setState('error')
+  }
+  function retryLogin() {
+    _initCalled = false
+    setState('loading')
+    init()
   }
   function closeWindow() {
     try { window.close() } catch(_) {}
@@ -348,7 +360,13 @@
     _initCalled = true
     const params = new URLSearchParams(location.search)
     const token = params.get('token')
-    const redirectUrl = params.get('redirect_url') || '/talk/chat'
+    // [FIX 2026-09-13] 오픈 리다이렉트 차단.
+    //   TALK_BASE 는 'https://talk.k-fs.co.kr:50443' 형태라, redirect_url 이 '@evil.com'
+    //   이면 이어붙인 결과가 userinfo 로 해석되어 외부 도메인으로 이동한다.
+    //   '//evil.com', '/\evil.com' 도 같은 계열. 단일 슬래시로 시작하는 경로만 허용한다.
+    const _rawRedirect = params.get('redirect_url') || '/talk/chat'
+    const redirectUrl  = /^\/(?![\/\\])/.test(_rawRedirect) ? _rawRedirect : '/talk/chat'
+    if (redirectUrl !== _rawRedirect) console.warn('[sso] redirect_url 거부:', _rawRedirect)
     _erpReturnUrl = params.get('erp_url') || document.referrer || ''
     if (!token) {
       return showError('SSO 토큰 정보가 없습니다. ERP에서 다시 로그인해 주세요.')
@@ -357,15 +375,24 @@
     clearPriorAuth()
     const apiUrl = TALK_BASE + '/talk/api/sso/login'
     let res, resData
+    // [NEW 2026-09-13] 응답 타임아웃 20초 — 없으면 스피너가 무한히 돈다.
+    const _ac = new AbortController()
+    const _to = setTimeout(() => { try { _ac.abort() } catch (_) {} }, 20000)
     try {
       res = await fetch(apiUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token }),
         credentials: 'include',
+        signal: _ac.signal,
       })
     } catch (err) {
-      return showError('서버에 연결할 수 없습니다. 네트워크 상태를 확인하거나 잠시 후 다시 시도해 주세요.')
+      // 요청이 서버에 닿지 못함 → 토큰 미소진 → 재시도 가능
+      return showError(err?.name === 'AbortError'
+        ? '서버 응답이 지연되고 있습니다. 잠시 후 다시 시도해 주세요.'
+        : '서버에 연결할 수 없습니다. 네트워크 상태를 확인해 주세요.', true)
+    } finally {
+      clearTimeout(_to)
     }
     try {
       resData = await res.json()
@@ -376,9 +403,21 @@
       return showError(statusMsg)
     }
     if (!res.ok) {
-      const errMsg = (res.status === 401 && resData?.error?.includes('유효하지 않은'))
-        ? 'SSO 토큰이 이미 사용되었거나 만료되었습니다. ERP에서 다시 로그인해 주세요.'
-        : (resData?.error || '로그인 실패 (' + res.status + ')')
+      // [NEW 2026-09-13] 소속 회원사 비활성 → 사용 제한 페이지 (from=sso → '닫기' 버튼)
+      if (res.status === 403 && resData?.code === 'tenant_inactive') {
+        return location.replace(TALK_BASE + '/talk/restricted?from=sso&tenant='
+          + encodeURIComponent(resData.tenantName || ''))
+      }
+      // [CHANGE 2026-09-13] 서버 문구 문자열 매칭 → code 기반 판정
+      const CODE_MSG = {
+        token_invalid:      'SSO 토큰이 이미 사용되었거나 유효하지 않습니다. ERP에서 다시 로그인해 주세요.',
+        token_expired:      'SSO 토큰이 만료되었습니다. ERP에서 다시 로그인해 주세요.',
+        erp_user_not_found: 'ERP에서 사용자 정보를 찾을 수 없습니다. 관리자에게 문의해 주세요.',
+        erp_pw_failed:      'ERP 계정 정보를 확인할 수 없습니다. 관리자에게 문의해 주세요.',
+      }
+      const errMsg = CODE_MSG[resData?.code]
+        || resData?.error
+        || '로그인 실패 (' + res.status + ')'
       return showError(errMsg)
     }
     data = resData

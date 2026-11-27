@@ -47,7 +47,9 @@ export function ToastProvider({ children }) {
     <ToastCtx.Provider value={toast}>
       {children}
       <div style={{
-        position:'fixed', bottom:24, right:24, zIndex:9999,
+        // [FIX 2026-09-13] 이미지 미리보기 라이트박스(z-index:99999) 위에 보이도록 상향.
+        //   기존 9999 는 라이트박스에 가려 '이미지를 복사했습니다' 토스트가 안 보였다.
+        position:'fixed', bottom:24, right:24, zIndex:100000,
         display:'flex', flexDirection:'column', gap:8, alignItems:'flex-end',
         pointerEvents:'none',
       }}>

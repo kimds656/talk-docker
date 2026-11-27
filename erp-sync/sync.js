@@ -305,11 +305,17 @@ async function sync() {
       )
       const safeName = nameCheck.length > 0 ? `${t.name} (${t.key})` : t.name
 
+      // [POLICY 2026-09-17] 동기화는 테넌트의 활성/외부공개를 절대 바꾸지 않는다.
+      //   기존: ON CONFLICT 에서 is_active=true 로 되돌려, 관리자가 비활성으로 바꿔도
+      //         다음 배치(01시/13시)에 활성으로 복구되는 문제가 있었다.
+      //   신규 생성 초기값만 여기서 정한다 — 활성 TRUE / 외부공개 FALSE.
+      //   [경고] DO UPDATE 절에 is_active, is_external_visible 을 추가하지 말 것.
+      //          server.js 의 ensureTenantForErp(로그인 시점 동기화)도 같은 규칙이다.
       const { rows } = await atClient.query(`
-        INSERT INTO tenants (tenant_id, tenant_name, is_active, tenant_type)
-        VALUES ($1, $2, true, 1)
+        INSERT INTO tenants (tenant_id, tenant_name, is_active, tenant_type, is_external_visible)
+        VALUES ($1, $2, true, 1, false)
         ON CONFLICT (tenant_id) DO UPDATE
-          SET tenant_name = EXCLUDED.tenant_name, is_active = true, tenant_type = 1
+          SET tenant_name = EXCLUDED.tenant_name, tenant_type = 1
         RETURNING id, tenant_id, (xmax <> 0) AS was_updated
       `, [t.key, safeName])
       tenantMap.set(rows[0].tenant_id, rows[0].id)
@@ -538,15 +544,19 @@ async function sync() {
           // [FIX 2026-04-30 v25] erp_emp_id 컬럼 함께 저장 — 이후 동기화에서 1순위 매칭 키로 동작
           //   ON CONFLICT 키는 email 유지 (race condition 안전망)
           //   erp_emp_id 충돌은 위 STEP 0 매칭에서 먼저 잡히므로 여기까지 안 옴
+          // [POLICY 2026-09-17] 개인 초기값 — 외부공개 FALSE.
+          //   활성은 단방향이다: 퇴사(retire_yn=Y)면 비활성으로 내리고, 재직이어도 되살리지 않는다.
+          //   [경고] is_active = EXCLUDED.is_active 로 되돌리지 말 것. 관리자가 수동으로
+          //          막아둔 계정이 다음 배치에 풀린다. 아래 CASE 가 그 방어다.
           const { rows: inserted } = await atClient.query(`
             INSERT INTO users (tenant_id, username, email, password, is_active, is_locked, is_approved, approved_at,
-                               alias_seq, erp_emp_id)
-            VALUES ($1,$2,$3,$4,$5,false,true,NOW(),$6,$7)
+                               alias_seq, erp_emp_id, is_external_visible)
+            VALUES ($1,$2,$3,$4,$5,false,true,NOW(),$6,$7,false)
             ON CONFLICT (email) DO UPDATE SET
               tenant_id     = EXCLUDED.tenant_id,
               username      = EXCLUDED.username,
               password      = EXCLUDED.password,
-              is_active     = EXCLUDED.is_active,
+              is_active     = CASE WHEN EXCLUDED.is_active = false THEN false ELSE users.is_active END,
               erp_emp_id    = EXCLUDED.erp_emp_id,
               updated_at    = NOW()
             RETURNING id
@@ -602,8 +612,10 @@ async function sync() {
           // [FIX 2026-04-30 v25] erp_emp_id 도 함께 백필 — 이후 동기화에서 1순위 매칭 키로 동작
           const pwHash = pwPlain ? await bcrypt.hash(pwPlain, BCRYPT_ROUNDS) : ex.password
           await atClient.query(
+            // [POLICY 2026-09-17] 활성은 단방향 — 퇴사면 내리고, 아니면 기존 값을 유지한다.
+            //   $5 = !isRetired. 파트너 시절 수동으로 막아둔 계정을 전환이 풀어주지 않는다.
             `UPDATE users SET tenant_id=$1, username=$2, email=$3, password=$4,
-                              is_active=$5, is_locked=false, invited_by=NULL,
+                              is_active=(is_active AND $5), is_locked=false, invited_by=NULL,
                               erp_emp_id=$6, updated_at=NOW()
              WHERE id=$7`,
             [tenantId, username, email, pwHash, !isRetired, String(r.emp_id), ex.id]
@@ -661,18 +673,18 @@ async function sync() {
         } else if (!pwPlain) {
           log('WARN', `비밀번호 복호화 실패로 갱신 스킵: ${email} (기존 hash 유지)`)
         }
-        // 퇴사 여부 → is_active 변경 (is_locked 는 로그인실패 전용, 건드리지 않음)
-        const newActive = !isRetired
-        if (ex.is_active !== newActive) {
-          updates.push(`is_active=$${pi++}`); params.push(newActive)
-          changes.push(`활성:${ex.is_active}→${newActive}`); stats.chgLock++
-          if (!newActive) stats.userLocked++; else {
-            stats.userUnlocked++
-            // 재입사(타사 테넌트 + 재활성화) 명시적 로그
-            if (isReactivation) {
-              log('INFO', `[재입사] ${email}: 퇴직 → ${r.company_nm} 재입사 / 테넌트+활성화 처리`)
-            }
-          }
+        // [POLICY 2026-09-17] 활성 여부는 단방향 — 퇴사자만 비활성화한다.
+        //   재직으로 바뀌어도 자동 활성화하지 않는다. 관리자가 수동으로 막아둔 계정을
+        //   배치가 되살리지 않게 하기 위함이며, 재입사자는 설정 화면에서 직접 활성화한다.
+        //   [경고] 여기에 활성화(true) 분기를 되살리면 수동 비활성이 무력화된다.
+        //   (is_locked 는 로그인실패 전용이라 건드리지 않는다)
+        if (isRetired && ex.is_active !== false) {
+          updates.push(`is_active=$${pi++}`); params.push(false)
+          changes.push(`퇴사비활성:${ex.is_active}→false`); stats.chgLock++
+          stats.userLocked++
+        } else if (isReactivation) {
+          // 재입사 — 테넌트는 옮기되 활성화는 하지 않는다(수동 처리 안내)
+          log('INFO', `[재입사] ${email}: ${r.company_nm} 재입사 / 테넌트만 이동, 활성화는 수동 처리 필요`)
         }
 
         if (updates.length > 0) {

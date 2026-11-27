@@ -663,6 +663,139 @@ function InfoRow({ label, value }) {
   )
 }
 
+// ══════════════════════════════════════════════════════════════
+//  [NEW 2026-09-13] 이미지 클립보드 복사 / 첨부 일괄 다운로드
+//   · 클립보드 규격이 보장하는 이미지 타입은 image/png 뿐 → JPEG/GIF/WEBP 는
+//     canvas 로 PNG 변환(애니메이션 GIF 는 첫 프레임).
+//   · Safari 는 ClipboardItem 에 Blob 이 아니라 Promise 를 넣어야 사용자 제스처가
+//     유지된다. await 를 먼저 하면 조용히 실패한다.
+//   · Capacitor 웹뷰는 이미지 클립보드가 불안정 → 복사 버튼을 숨긴다.
+// ══════════════════════════════════════════════════════════════
+const CAN_COPY_IMAGE =
+  typeof window !== 'undefined' &&
+  typeof window.ClipboardItem !== 'undefined' &&
+  !!navigator.clipboard?.write &&
+  window.isSecureContext !== false &&
+  import.meta.env.VITE_IS_CAPACITOR !== 'true'
+
+function _atToast(msg, type = 'info') {
+  try { window.dispatchEvent(new CustomEvent('at:toast', { detail: { msg, type } })) } catch (_) {}
+}
+
+async function _toPngBlob(blob) {
+  if (blob.type === 'image/png') return blob
+  const bmp = await createImageBitmap(blob)
+  const cv  = document.createElement('canvas')
+  cv.width = bmp.width; cv.height = bmp.height
+  cv.getContext('2d').drawImage(bmp, 0, 0)
+  bmp.close?.()
+  return await new Promise(r => cv.toBlob(r, 'image/png'))
+}
+
+async function copyImageToClipboard(url) {
+  if (!CAN_COPY_IMAGE) {
+    _atToast('이 브라우저는 이미지 복사를 지원하지 않습니다. 다운로드를 이용해 주세요.', 'error')
+    return
+  }
+  try {
+    const png = (async () => {
+      const res = await fetch(url, { credentials: 'include' })
+      if (!res.ok) throw new Error('fetch failed')
+      return await _toPngBlob(await res.blob())
+    })()
+    await navigator.clipboard.write([new window.ClipboardItem({ 'image/png': png })])
+    _atToast('이미지를 복사했습니다', 'success')
+  } catch (e) {
+    console.error('[image-copy]', e)
+    _atToast('이미지를 복사하지 못했습니다.', 'error')
+  }
+}
+
+/* ── 첨부 일괄 다운로드 바 ─────────────────────────────────────
+   연속 파일 메시지 묶음의 첫 메시지 위에 1회 렌더.
+   서버가 ZIP 을 스트리밍한다 — POST /api/rooms/:roomId/files/zip */
+function FileGroupBar({ files, roomId, isMine }) {
+  const [busy, setBusy] = useState(false)
+  const total = files.reduce((a, m) => a + (Number(m.fileSize ?? m.file_size) || 0), 0)
+  // [CHANGE 2026-09-13] 최소 단위 KB — 파일 버블 표기와 통일
+  const fmt = b => b >= 1048576 ? `${(b/1048576).toFixed(1)} MB`
+                 : `${Math.max(0.1, b/1024).toFixed(1)} KB`
+
+  const run = async () => {
+    if (busy) return
+    setBusy(true)
+    try {
+      const token = localStorage.getItem('at_token') || sessionStorage.getItem('at_token_s') || ''
+      const res = await fetch(`/talk/api/rooms/${roomId}/files/zip`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        credentials: 'include',
+        body: JSON.stringify({ messageIds: files.map(m => m.id) }),
+      })
+      if (!res.ok) {
+        let msg = '파일을 받지 못했습니다.'
+        try { msg = (await res.json())?.error || msg } catch (_) {}
+        _atToast(msg, 'error'); return
+      }
+      const blob = await res.blob()
+      const obj  = URL.createObjectURL(blob)
+      const a    = document.createElement('a')
+      const cd   = res.headers.get('content-disposition') || ''
+      const m    = cd.match(/filename="([^"]+)"/)
+      a.href = obj; a.download = m ? m[1] : 'attachments.zip'
+      document.body.appendChild(a); a.click(); a.remove()
+      setTimeout(() => URL.revokeObjectURL(obj), 1000)
+    } catch (_) {
+      _atToast('다운로드에 실패했습니다. 잠시 후 다시 시도해 주세요.', 'error')
+    } finally { setBusy(false) }
+  }
+
+  return (
+    <div style={{
+      display:'flex', justifyContent: isMine ? 'flex-end' : 'flex-start',
+      marginBottom:4, maxWidth:'100%',
+    }}>
+      {/* [DESIGN 2026-09-13] 아웃라인 알약.
+          채도 높은 버튼은 채팅 화면에서 가장 진한 색이 되어, 정작 내용인 파일
+          버블보다 먼저 눈에 들어온다. 보조 기능이므로 톤을 낮추고 아이콘 +
+          명확한 레이블로 발견성만 확보한다. */}
+      <button onClick={run} disabled={busy} style={{
+        display:'inline-flex', alignItems:'center', gap:6,
+        background:'transparent',
+        border:'0.5px solid #c3cedd', borderRadius:20,
+        padding:'5px 12px 5px 10px',
+        color: busy ? '#9ca3af' : '#4a5a72',
+        cursor: busy ? 'default' : 'pointer',
+        whiteSpace:'nowrap', fontFamily:'inherit',
+        transition:'background-color .12s, border-color .12s',
+      }}
+        onMouseEnter={e => { if (!busy) { e.currentTarget.style.background = 'rgba(36,85,164,0.05)'; e.currentTarget.style.borderColor = '#9fb3cc' } }}
+        onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.borderColor = '#c3cedd' }}>
+        {busy ? (
+          <span style={{
+            width:12, height:12, border:'2px solid rgba(74,90,114,0.25)',
+            borderTopColor:'#4a5a72', borderRadius:'50%', display:'inline-block',
+            animation:'atspin 0.8s linear infinite',
+          }}/>
+        ) : (
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 3v12"/><path d="M7 11l5 5 5-5"/><path d="M4 20h16"/>
+          </svg>
+        )}
+        <span style={{ fontSize:11.5, fontWeight:500 }}>
+          {busy ? '준비 중...' : '전체 다운로드'}
+        </span>
+        {!busy && (
+          <span style={{ fontSize:10.5, color:'#8b97ad' }}>
+            {files.length}개{total > 0 ? ` · ${fmt(total)}` : ''}
+          </span>
+        )}
+      </button>
+    </div>
+  )
+}
+
 function ImageBubble({ msg, isMine, resolveUrl, onDelete, onPreview }) {
   const url = resolveUrl(msg.fileUrl)
   const [hover, setHover] = useState(false)
@@ -695,6 +828,28 @@ function ImageBubble({ msg, isMine, resolveUrl, onDelete, onPreview }) {
           position:'absolute', top:6, right:6,
           display:'flex', gap:4,
         }}>
+          {/* [NEW 2026-09-13] 이미지 복사 */}
+          {CAN_COPY_IMAGE && (
+            <button
+              onClick={e => { e.stopPropagation(); copyImageToClipboard(url) }}
+              title="이미지 복사"
+              style={{
+                width:28, height:28, borderRadius:'50%',
+                background:'rgba(255,255,255,0.95)',
+                border:'0.5px solid #d1d5db',
+                display:'flex', alignItems:'center', justifyContent:'center',
+                cursor:'pointer', color:'#4b5563',
+                transition:'background-color .12s, color .12s',
+              }}
+              onMouseEnter={e => { e.currentTarget.style.background='#fff'; e.currentTarget.style.color='#1f2937' }}
+              onMouseLeave={e => { e.currentTarget.style.background='rgba(255,255,255,0.95)'; e.currentTarget.style.color='#4b5563' }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="8.5" y="8.5" width="11" height="11" rx="2"/>
+                <path d="M15.5 5.5H6a1.5 1.5 0 0 0-1.5 1.5v9.5"/>
+              </svg>
+            </button>
+          )}
+
           {/* 상세보기 (NEW) */}
           <button
             onClick={e => {
@@ -1268,7 +1423,7 @@ function MoreDropdown({ isGroup, isOwner, autoConverted, onLeave, onRoomSettings
   onAddMember, onExternalInvite, onShowRoomUrl, onBlockUser, onUnblockUser, isBlocked,
   onVoiceCall, onVideoCall, voiceDisabledReason, videoDisabledReason,
   roomCallActive, roomLectureActive,
-  isBotRoom }) {
+  isBotRoom, isSelf = false }) {
   const row = (icon, label, action, color, disabled, reason) => (
     <button onMouseDown={e=>e.stopPropagation()}
       onClick={()=>{ if (disabled) return; action?.(); onClose() }}
@@ -1307,7 +1462,7 @@ function MoreDropdown({ isGroup, isOwner, autoConverted, onLeave, onRoomSettings
       boxShadow:'0 8px 28px rgba(0,0,0,.18)', zIndex:300, overflow:'hidden', paddingBottom:6,
     }}>
       {/* ── [NEW 2026-04-24] 통화/강의 ── */}
-      {!isBotRoom && onVoiceCall && row(
+      {!isBotRoom && !isSelf && onVoiceCall && row(
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M22 16.92v3a2 2 0 01-2.18 2 19.79 19.79 0 01-8.63-3.07A19.5 19.5 0 013.9 10.9 19.79 19.79 0 01.85 2.27 2 2 0 012.82.09h3a2 2 0 012 1.72c.127.96.361 1.903.7 2.81a2 2 0 01-.45 2.11L7.09 7.91a16 16 0 006 6l.98-.98a2 2 0 012.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0122 16.92z"/>
         </svg>,
@@ -1317,7 +1472,7 @@ function MoreDropdown({ isGroup, isOwner, autoConverted, onLeave, onRoomSettings
         onVoiceCall, undefined, !!voiceDisabledReason, voiceDisabledReason
       )}
       {/* [REMOVED 2026-07-03] 원격강의 메뉴 항목 제거 — 항상 통화로 시작 후 창 안에서 방장이 강의모드로 전환 */}
-      {!isBotRoom && onVoiceCall && sep}
+      {!isBotRoom && !isSelf && onVoiceCall && sep}
 
       {/* 멤버 추가 — 항상 표시 */}
       {row(
@@ -2203,6 +2358,8 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
   const applyLinkState = (patch) => setLinkState(v => ({ ...v, ...patch }))
   const [messageInfo,   setMessageInfo]   = useState(null)    // 상세 정보 모달
   const [imagePreview,  setImagePreview]  = useState(null)    // 이미지 미리보기 라이트박스 — { msg, url }    // 상세 정보 모달 — { id, content, createdAt, ... }    // 모바일 길게 누름 팝업 { msg, roomId, fileHref, isMine, isFile, top, left }
+  // [NEW 2026-09-15] 보낸 메시지 편집 — { id, draft } (편집 중인 말풍선 1개)
+  const [editingMsg, setEditingMsg] = useState(null)
   const ringtone = useRingtone()          // 통화 연결음
   const incomingTimerRef = useRef(null)
   const callerIdRef     = useRef(null)   // [FIX] 실제 발신자 ID 추적 (양쪽이 동일한 callerId 사용)   // 30초 부재중 타이머
@@ -2234,6 +2391,21 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
     return () => window.removeEventListener('at:setMsgHighlight', handler)
   }, [win.room?.id])
   const [msgAreaDragOver, setMsgAreaDragOver] = useState(false)  // [수정3] 메시지 목록 드래그 오버
+  // [FIX 2026-10-06] 오버레이가 남는 문제 — 드래그가 목록 밖(입력창 등)에서 끝나 dragleave 가 안 오는 경우 대비
+  useEffect(() => {
+    if (!msgAreaDragOver) return
+    const off = () => setMsgAreaDragOver(false)
+    window.addEventListener('dragend', off, true)
+    window.addEventListener('drop', off, true)
+    window.addEventListener('mouseup', off, true)
+    window.addEventListener('blur', off)
+    return () => {
+      window.removeEventListener('dragend', off, true)
+      window.removeEventListener('drop', off, true)
+      window.removeEventListener('mouseup', off, true)
+      window.removeEventListener('blur', off)
+    }
+  }, [msgAreaDragOver])
   const [notifOn,   setNotifOn]    = useState(true)
   // [FIX 2026-04-28] 통합 즐겨찾기 (utils/favorites.js)
   //   기존: at_starred_<roomId> 로컬 상태 — 주소록 즐겨찾기와 별개라 동기화 안됨
@@ -2287,6 +2459,7 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
     })()
   ), [room, users, user?.id])
   const roomId = room?.id
+  useEffect(() => { setMsgAreaDragOver(false) }, [roomId])   // [FIX 2026-10-06] 방 전환 시 드래그 오버레이 초기화
 
   // [NEW 2026-07-12] 채팅방 즐겨찾기 — 서버(room_members.favorite) 저장.
   //   채팅목록 ★ / '채팅방 관리' / '즐겨찾기 순' 정렬과 같은 값(브라우저·Flutter 동기화).
@@ -2415,6 +2588,34 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
     }
   }, [roomId, singleMode])  // eslint-disable-line react-hooks/exhaustive-deps
 
+
+  // [FIX 2026-10-01] 대화창 재조회 시 안읽음 숫자 사라짐.
+  //   원인: GET /rooms/:id/messages 응답엔 read_count/total_recipients 가 없어,
+  //         다시 열면 내 메시지의 read_count 가 null → 숫자 미표시.
+  //         (실시간 전송분만 read_count:0 으로 주입돼 있었고, 서버 재조회는 타인 read_sync 때만 실행)
+  //   대책: 목록이 바뀌었는데 read_count 가 비어 있는 내 메시지가 있으면 read-counts 로 채운다.
+  useEffect(() => {
+    if (!roomId || !messages.length) return
+    const myId = String(user?.id ?? '')
+    const missing = messages.some(m =>
+      m?.id && String(m.senderId) === myId && (m.read_count ?? m.readCount) == null)
+    if (!missing) return
+    const t = setTimeout(() => {
+      roomAPI.readCounts(roomId).then(map => {
+        if (!map) return
+        setMessages(prev => {
+          const next = prev.map(msg => {
+            const c = msg?.id ? map[msg.id] : null
+            if (!c || String(msg.senderId) !== myId) return msg
+            return { ...msg, read_count: c.read_count, total_recipients: c.total_recipients }
+          })
+          messagesRef.current = next
+          return next
+        })
+      }).catch(() => {})
+    }, 150)
+    return () => clearTimeout(t)
+  }, [roomId, messages.length])  // eslint-disable-line react-hooks/exhaustive-deps
 
   // [FIX 2026-06-11 v4] 읽음 동기화 — read_sync 시 서버 권위값을 재조회해 패치(추정 +1 폐기).
   //   기존: read_sync 마다 read_count+1 로 "추정" → 같은 사람이 여러 번 읽거나 같은 계정을
@@ -2553,6 +2754,40 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
       window.removeEventListener('at:msgDeleted', handler)
     }
   }, [])  // deps 빈 배열 — 마운트/언마운트 1회만
+
+  // [NEW 2026-09-15] 메시지 편집 동기화 — 다른 창/탭/상대방 편집을 이 창에도 반영
+  useEffect(() => {
+    const handler = (e) => {
+      const { msgId, roomId: editedRoomId, content, editedAt } = e.detail || {}
+      if (!msgId) return
+      if (editedRoomId && editedRoomId !== roomIdRef.current) return
+      setMessages(prev => prev.map(m => m.id === msgId
+        ? { ...m, content: content ?? m.content, editedAt: editedAt || new Date().toISOString() }
+        : m))
+    }
+    window.addEventListener('at:msgEdited', handler)
+    return () => window.removeEventListener('at:msgEdited', handler)
+  }, [])
+
+  // [NEW 2026-09-15] 편집 저장 — 서버 PATCH 성공 후에만 로컬 반영(낙관적 갱신 안 함).
+  const saveEdit = useCallback(async (msg, draft) => {
+    const next = (draft ?? '').trim()
+    if (!next) return
+    if (next === (msg.content ?? '')) { setEditingMsg(null); return }
+    try {
+      const r = await http.patch('/messages/' + msg.id, { content: next })
+      const editedAt = r?.editedAt || new Date().toISOString()
+      setMessages(prev => prev.map(m => m.id === msg.id ? { ...m, content: next, editedAt } : m))
+      window.dispatchEvent(new CustomEvent('at:msgEdited', {
+        detail: { msgId: msg.id, roomId: roomIdRef.current, content: next, editedAt,
+                  sourceWinId: winIdRef.current }
+      }))
+      setEditingMsg(null)
+    } catch (err) {
+      window.dispatchEvent(new CustomEvent('at:toast',
+        { detail: { msg: err?.message || '편집 실패', type: 'error' } }))
+    }
+  }, [])
 
   // FloatInputBar에서 드롭된 파일을 수신해 확인창 표시
   useEffect(() => {
@@ -2849,6 +3084,13 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
     //   닫기는 강의창 내부 종료/나가기 버튼으로만 처리.
   }, [videoCallOpen, voiceCallOpen, isGroup, otherId, roomId, liveRoom, room, lectureInitiatorId, _isRoomCallActive, isOwner])
   const otherUser= otherId ? users.find(u => u.id === otherId) : null
+  // [NEW 2026-09-16] 시스템 계정과의 1:1 — 차단·나가기 불가.
+  //   관리자/알림 계정은 모든 사용자에게 열려 있어야 하므로 관계를 끊을 수단을 두지 않는다.
+  //   [경고] 화면만 막으면 API 직접 호출로 뚫린다. 서버(blocks, rooms/:id/leave)도 같이 막혀 있다.
+  //   [경고] 회원사 이름으로 판정하지 말 것 — 이름이 바뀌면 예외가 조용히 풀린다.
+  const isSystemPeer = !isGroup && otherUser
+    ? (Number(otherUser.memberType) === 0 || otherUser.accountType === 'system')
+    : false
   const isOnline = otherId ? onlineUsers?.has(otherId) : false
   const memberCount  = liveRoom?.members?.length || 0
   const onlineCount  = isGroup
@@ -3646,6 +3888,9 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
   // 점프 대상이 아직 로드되지 않았으면 그 주변 구간을 서버에서 받아 교체한다.
   //   before 커서만으로는 순차 이동만 가능해 오래된 결과로 바로 뛸 수 없다.
   const _jumpingRef = useRef(false)
+  // [NEW 2026-10-01] 최신 구간이 아닌 곳(점프 구간)을 보고 있는지 + 그 구간의 서버 기준 마지막 id
+  const _detachedRef   = useRef(false)
+  const _segEndIdRef   = useRef(null)
   const jumpToMessage = useCallback(async (msgId) => {
     if (!msgId) return
     const el = document.getElementById('msg-' + msgId)
@@ -3665,6 +3910,9 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
         }))
         setMessages(mapped)
         messagesRef.current = mapped
+        // [NEW 2026-10-01] 아래쪽(최신)이 더 있으면 점프 구간 — 아래로 스크롤 시 이어 받기
+        _detachedRef.current = res?.hasMoreNewer === true
+        _segEndIdRef.current = mapped[mapped.length - 1]?.id ?? null
         // 점프한 구간의 위쪽은 다시 이어서 로드할 수 있어야 한다.
         setHasMoreMsgs(res?.hasMoreOlder !== false)
         _prependingRef.current = true   // 하단 자동스크롤 억제
@@ -3676,6 +3924,153 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
     } catch { /* 실패 시 현재 화면 유지 */ }
     finally { _jumpingRef.current = false }
   }, [roomId])
+
+  // ══════════════════════════════════════════════════════════════════════
+  // [NEW 2026-10-01] 상단/하단 이동 버튼 · 아래쪽 새 메시지 수 · 스크롤 날짜 (모바일 앱과 동일)
+  // ══════════════════════════════════════════════════════════════════════
+  const [scrollUi, setScrollUi]       = useState({ top:false, bottom:false })
+  const [newBelow, setNewBelow]       = useState(0)
+  const [newBelowLast, setNewBelowLast] = useState(null)
+  const [scrollDate, setScrollDate]   = useState(null)
+  const _atBottomRef    = useRef(true)
+  const _newestRef      = useRef(null)
+  const _dateTimerRef   = useRef(null)
+  const _loadingNewerRef = useRef(false)
+
+  const _mapMsg = (m) => ({
+    ...m,
+    total_recipients: m.total_recipients ?? m.totalRecipients ?? null,
+    read_count:       m.read_count       ?? m.readCount       ?? null,
+  })
+
+  // 점프 구간에서 아래로 내려가면 다음 구간을 이어 받는다 (around 를 구간 끝 기준으로 재사용)
+  const loadNewerMessages = useCallback(async () => {
+    if (!_detachedRef.current || _loadingNewerRef.current || !roomId || !_segEndIdRef.current) return
+    _loadingNewerRef.current = true
+    try {
+      const res = await http.get(`/rooms/${roomId}/messages/around/${_segEndIdRef.current}`, {
+        params: { half: 100 },
+      })
+      const list = (res?.messages || []).map(_mapMsg)
+      if (list.length) {
+        const byId = new Map()
+        for (const m of [...(messagesRef.current || []), ...list]) {
+          if (m?.id != null) byId.set(String(m.id), m)
+        }
+        const merged = [...byId.values()]
+          .sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0))
+        _segEndIdRef.current = list[list.length - 1]?.id ?? _segEndIdRef.current
+        _newestRef.current = merged[merged.length - 1]?.createdAt ?? null   // 새 메시지로 오인 방지
+        _prependingRef.current = true                                        // 자동 하단 스크롤 억제
+        setMessages(merged)
+        messagesRef.current = merged
+      }
+      if (res?.hasMoreNewer !== true) _detachedRef.current = false
+    } catch { /* 다음 스크롤에서 재시도 */ }
+    finally { _loadingNewerRef.current = false }
+  }, [roomId])  // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 스크롤 상태 계산 (버튼 표시 · 날짜 · 점프 구간 이어받기)
+  useEffect(() => {
+    const el = msgListRef.current
+    if (!el) return
+    let raf = 0
+    const calc = () => {
+      raf = 0
+      const distBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+      const atBottom = distBottom < 120 && !_detachedRef.current
+      _atBottomRef.current = atBottom
+      const showTop = el.scrollTop > 200
+      setScrollUi(p => (p.top === showTop && p.bottom === !atBottom) ? p : { top: showTop, bottom: !atBottom })
+      if (atBottom) { setNewBelow(0); setNewBelowLast(null) }
+      if (_detachedRef.current && distBottom < 80) loadNewerMessages()
+      // 화면 맨 위 메시지의 날짜
+      if (!atBottom) {
+        const viewTop = el.scrollTop + 8
+        let at = null
+        for (const m of (messagesRef.current || [])) {
+          const node = m?.id != null ? document.getElementById('msg-' + m.id) : null
+          if (!node) continue
+          if (node.offsetTop + node.offsetHeight >= viewTop) { at = m.createdAt; break }
+        }
+        if (at) {
+          const d = new Date(at)
+          setScrollDate(`${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일`)
+          clearTimeout(_dateTimerRef.current)
+          _dateTimerRef.current = setTimeout(() => setScrollDate(null), 1000)
+        }
+      }
+    }
+    const onScroll = () => { if (!raf) raf = requestAnimationFrame(calc) }
+    el.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      el.removeEventListener('scroll', onScroll)
+      if (raf) cancelAnimationFrame(raf)
+      clearTimeout(_dateTimerRef.current)
+    }
+  }, [roomId, messages.length > 0, loadNewerMessages])  // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 방 전환 시 초기화
+  useEffect(() => {
+    _detachedRef.current = false; _segEndIdRef.current = null
+    _atBottomRef.current = true;  _newestRef.current = null
+    setNewBelow(0); setNewBelowLast(null); setScrollDate(null)
+    setScrollUi({ top:false, bottom:false })
+  }, [roomId])
+
+  // 위를 보는 중 새로 도착한 메시지 수 (타인 메시지만)
+  useEffect(() => {
+    const list = messages
+    const newest = list.length ? list[list.length - 1]?.createdAt : null
+    const prev = _newestRef.current
+    _newestRef.current = newest
+    if (!prev || !newest || _atBottomRef.current) return
+    const prevT = new Date(prev).getTime()
+    const added = list.filter(m =>
+      m?.createdAt && new Date(m.createdAt).getTime() > prevT &&
+      String(m.senderId) !== String(user?.id) &&
+      (m.type || m.msg_type) !== 'system' && !m._isVirtual)
+    if (added.length) {
+      setNewBelow(n => n + added.length)
+      setNewBelowLast(added[added.length - 1])
+      setScrollUi(p => p.bottom ? p : { ...p, bottom: true })
+    }
+  }, [messages])  // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ⌃ 맨 위로 — 대화방의 첫 메시지
+  const jumpToTop = useCallback(async () => {
+    const el = msgListRef.current
+    if (!el || !roomId) return
+    if (!hasMoreMsgs) { el.scrollTo({ top: 0, behavior: 'smooth' }); return }
+    try {
+      const r = await http.get(`/rooms/${roomId}/messages/first`)
+      if (!r?.id) { el.scrollTo({ top: 0, behavior: 'smooth' }); return }
+      await jumpToMessage(r.id)
+      setTimeout(() => { const e2 = msgListRef.current; if (e2) e2.scrollTop = 0 }, 80)
+    } catch { el.scrollTo({ top: 0, behavior: 'smooth' }) }
+  }, [roomId, hasMoreMsgs, jumpToMessage])
+
+  // ⌄ 맨 아래로 — 점프 구간이면 최신 구간을 다시 받는다
+  const jumpToBottom = useCallback(async () => {
+    setNewBelow(0); setNewBelowLast(null)
+    if (_detachedRef.current && roomId) {
+      try {
+        const res = await http.get(`/rooms/${roomId}/messages`, { params: { paged: '1', limit: 100 } })
+        const list = (Array.isArray(res) ? res : (res?.messages || [])).map(_mapMsg)
+        _detachedRef.current = false
+        _segEndIdRef.current = null
+        _atBottomRef.current = true
+        _newestRef.current = list[list.length - 1]?.createdAt ?? null
+        setMessages(list)
+        messagesRef.current = list
+        setHasMoreMsgs(Array.isArray(res) ? list.length >= 100 : !!res?.hasMore)
+      } catch { /* 현재 화면 유지 */ }
+      setTimeout(() => { const e2 = msgListRef.current; if (e2) e2.scrollTop = e2.scrollHeight }, 80)
+      return
+    }
+    const el = msgListRef.current
+    el?.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+  }, [roomId])  // eslint-disable-line react-hooks/exhaustive-deps
 
   // [Fix] 가상카드 createdAt: 마지막 실제 메시지 시각 + delta초
   const virtualAt = (deltaMs = 0) => {
@@ -4533,6 +4928,7 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
                     isGroup={isGroup} isOwner={isOwner}
                     autoConverted={room?.autoConverted}
                     isBotRoom={isBotRoom}
+                    isSelf={!!(liveRoom?.isSelf ?? room?.isSelf)}
                     onLeave={leaveRoom}
                     onRoomSettings={() => { setOpenMenu(null); setShowSettings(true) }}
                     starred={starred} setStarred={setStarred}
@@ -4778,7 +5174,13 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
               background:'var(--chat-bg, var(--bg-page))',
               position:'relative',
               scrollbarWidth:'thin', scrollbarColor:'rgba(0,0,0,.22) transparent' }}
-              onDragOver={e=>{ e.preventDefault(); e.stopPropagation(); setMsgAreaDragOver(true) }}
+              onDragOver={e=>{
+                e.preventDefault(); e.stopPropagation()
+                // [FIX 2026-10-06] 파일 드래그일 때만 오버레이 — 말풍선·텍스트 드래그(답장 클릭 중 살짝 끌림 등)는 무시
+                const types = Array.from(e.dataTransfer?.types || [])
+                if (types.includes('Files')) { if (!msgAreaDragOver) setMsgAreaDragOver(true) }
+                else if (msgAreaDragOver) setMsgAreaDragOver(false)
+              }}
               onDragLeave={e=>{ if(!e.currentTarget.contains(e.relatedTarget)) setMsgAreaDragOver(false) }}
               onDrop={e=>{
                 e.preventDefault(); e.stopPropagation(); setMsgAreaDragOver(false)
@@ -4788,6 +5190,24 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
                 window.dispatchEvent(new CustomEvent('at:addAttachment', { detail: { roomId, files } }))
               }}
               onClick={() => openMenu && setOpenMenu(null)}>
+              {/* [NEW 2026-10-01] 상단 레이어 — 맨 위로 버튼 · 스크롤 날짜 */}
+              <div style={{ position:'sticky', top:0, height:0, zIndex:6, flexShrink:0 }}>
+                {scrollDate && (
+                  <div style={{ position:'absolute', top:6, right:48, padding:'4px 10px', borderRadius:12,
+                    background:'rgba(0,0,0,.45)', color:'#fff', fontSize:11, whiteSpace:'nowrap',
+                    pointerEvents:'none' }}>{scrollDate}</div>
+                )}
+                {scrollUi.top && (
+                  <button type="button" title="맨 위로 (첫 대화)" aria-label="맨 위로"
+                    onClick={e => { e.stopPropagation(); jumpToTop() }}
+                    style={{ position:'absolute', top:4, right:2, width:34, height:34, borderRadius:'50%',
+                      border:'0.5px solid var(--border-s, #d1d5db)', background:'var(--bg-card, #fff)',
+                      boxShadow:'0 2px 6px rgba(0,0,0,.12)', cursor:'pointer', display:'flex',
+                      alignItems:'center', justifyContent:'center', color:'var(--text-2, #555)', padding:0 }}>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
+                  </button>
+                )}
+              </div>
               {/* [FIX 2026-08-07] 과거 메시지 로딩 표시 / 시작 지점 안내 */}
               {loadingMore && (
                 <div style={{ padding:'8px 0', textAlign:'center', fontSize:11,
@@ -4995,9 +5415,24 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
                     && da.getMinutes()    === db.getMinutes()
                 }
 
+                // [CHANGE 2026-09-13] 프로필 기준과 시간 기준을 분리한다.
+                //   기존: sameAsPrev 하나가 프로필(아바타·이름)과 시간 표시를 동시에 결정.
+                //         → 분이 바뀌면 프로필까지 다시 그려졌다. 한 번에 올린 파일이
+                //           12:49→12:50 으로 넘어가면 같은 사람인데 프로필이 두 번 나온다.
+                //   변경: 프로필은 '발신자 전환' 만 본다(카카오톡과 동일). 시간은 분 전환.
+                //   기준은 '같은 분' 이 아니라 '직전 메시지와의 간격'.
+                //   같은 분 기준은 경계가 시계에 걸려 있어, 3초 차이여도 12:49:58→12:50:01
+                //   이면 갈라지고 57초 차이여도 12:50:01→12:50:58 이면 안 갈라졌다.
+                //   간격 기준은 '방금 이어서 한 말' 과 '한참 뒤에 다시 한 말' 을 구분한다.
+                //   날짜 조건은 불필요 — 날이 바뀌면 간격을 당연히 넘는다.
+                const PROFILE_GAP = 5 * 60 * 1000   // 5분
+                const _withinGap = (a, b) => {
+                  if (!a || !b) return false
+                  return Math.abs(new Date(b) - new Date(a)) <= PROFILE_GAP
+                }
                 const sameAsPrev = _prevReal && !_prevReal._preRequest && !_prevReal._pendingSent
                   && _prevReal.senderId === msg.senderId
-                  && _sameMin(_prevReal.createdAt, msg.createdAt)
+                  && _withinGap(_prevReal.createdAt, msg.createdAt)
 
                 const nextMsg = _msgs[i + 1]
                 const sameAsNext = _nextReal
@@ -5472,6 +5907,17 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
                           {!isMine && !sameAsPrev && <SenderName/>}
                           {delBubble}
                         </div>
+                        {/* [FIX 2026-09-13] 삭제되어도 송·수신 시각은 남긴다.
+                            메시지 자체가 사라진 게 아니라 내용만 가려진 것이므로,
+                            대화 흐름에서 시각이 빠지면 앞뒤 맥락을 읽기 어렵다.
+                            표시 규칙(마지막 메시지에만)은 일반 버블과 동일. */}
+                        <span style={{
+                          fontSize:11, color:'var(--text-3,#9ca3af)', whiteSpace:'nowrap',
+                          alignSelf:'flex-end', flexShrink:0, paddingBottom:2,
+                        }}>
+                          {(!sameAsNext || i === _msgs.length - 1) && msg.createdAt
+                            ? fmtTime(msg.createdAt, true) : ''}
+                        </span>
                       </div>
                     </div>
                   )
@@ -5546,10 +5992,11 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
                 }
                 const isFile  = msg.type==='file' || msg.msg_type==='file'
                 const isImage = isFile && /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(msg.fileName||'')
+                // [CHANGE 2026-09-13] 최소 단위를 KB 로. 'B' 표기는 쓰지 않는다.
+                //   1KB 미만은 0.1KB 로 바닥을 잡아 '0.0 KB' 가 나오지 않게 한다.
                 const fmtSize = (b) => {
                   if (!b) return ''
-                  if (b < 1024) return b + ' B'
-                  if (b < 1024*1024) return (b/1024).toFixed(1) + ' KB'
+                  if (b < 1024*1024) return Math.max(0.1, b/1024).toFixed(1) + ' KB'
                   return (b/(1024*1024)).toFixed(1) + ' MB'
                 }
                 // [v3 PATCH 2026-04-28] 절대 URL 보장 (브라우저 + Capacitor 앱 대응)
@@ -5585,6 +6032,31 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
                 // 오전/오후 구분선: 같은 날 내에서 오전→오후 전환 시점
                 const showAmPmSep = !showDateSep && msg.createdAt && prevMsg?.createdAt
                   && isAM(prevMsg.createdAt) && !isAM(msg.createdAt)
+
+                // ── [NEW 2026-09-13] 첨부 일괄 다운로드 묶음 ──────────────
+                //   기준: 같은 발신자 + 연속된 file 메시지 + 앞 파일과 5분 이내 + 2개 이상.
+                //   사이에 텍스트/시스템 메시지가 끼면 묶음이 끊긴다.
+                //   묶음의 '첫' 메시지에서만 바를 렌더한다.
+                const _fileGroup = (() => {
+                  // [CHANGE 2026-09-13] 묶음 = 프로필 블록.
+                  //   화면에 보이는 덩어리(아바타·이름이 한 번만 나오는 범위)와 바가
+                  //   항상 일치하도록 프로필과 같은 판정(발신자 + PROFILE_GAP)을 쓴다.
+                  //   분 경계와 무관하므로 한 번에 올린 파일이 12:49→12:50 으로 넘어가도
+                  //   한 묶음이다. 중간에 다른 사람 메시지가 끼면 끊긴다.
+                  const isF = m => m && (m.type || m.msg_type) === 'file' && !m._uploadStatus
+                  if (!isF(msg)) return null
+                  const linked = (a, b) => isF(a) && isF(b)
+                    && a.senderId === b.senderId
+                    && _withinGap(a.createdAt, b.createdAt)
+                  // 앞 메시지와 이어지면 '첫'이 아니다 → 렌더하지 않는다
+                  if (linked(_msgs[i - 1], msg)) return null
+                  const run = [msg]
+                  for (let j = i + 1; j < _msgs.length; j++) {
+                    if (!linked(run[run.length - 1], _msgs[j])) break
+                    run.push(_msgs[j])
+                  }
+                  return run.length >= 2 ? run : null
+                })()
 
                 return (
                   <div key={msg.id||i}>
@@ -5623,7 +6095,10 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
                       onMouseLeave={isMobile ? undefined : e => {
                         const t = e.currentTarget.querySelector('.msg-time')
                         const a = e.currentTarget.querySelector('.msg-hover-actions')
-                        if (t) t.style.display = ''
+                        // [FIX 2026-09-15] '' 로 지우면 React 가 준 display:flex 까지 날아가
+                        //   기본값 inline 으로 돌아간다 → '수정됨'이 시간 옆에 붙어버린다.
+                        //   [경고] 여기는 반드시 'flex' 로 되돌릴 것.
+                        if (t) t.style.display = 'flex'
                         if (a) a.style.display = 'none'
                       }}
                       onTouchStart={e => {
@@ -5671,6 +6146,11 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
                   }}>
                     {/* 이름: 연속 발신자 첫 메시지만 */}
                     {!isMine && !sameAsPrev && <SenderName/>}
+                    {/* [NEW 2026-09-13] 첨부 일괄 다운로드 바 — 묶음 첫 파일 바로 위,
+                        이름 헤더 아래의 버블 컬럼 안에 둔다(버블과 좌측 정렬이 맞는다). */}
+                    {_fileGroup && (
+                      <FileGroupBar files={_fileGroup} roomId={roomId} isMine={isMine} />
+                    )}
                     {isImage ? (
                       /* [UPDATED 2026-04-24] 이미지 hover 시 다운로드 + 삭제 오버레이 */
                       <ImageBubble
@@ -5701,13 +6181,7 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
                     ) : isFile ? (() => {
                       /* 파일 버블 — 파일타입별 컬러 아이콘 */
                       const _ext = (msg.fileName||'').split('.').pop().toLowerCase()
-                      const _iconColor =
-                        _ext==='xlsx'||_ext==='xls' ? '#217346' :
-                        _ext==='docx'||_ext==='doc' ? '#2b579a' :
-                        _ext==='pptx'||_ext==='ppt' ? '#d24726' :
-                        _ext==='pdf'                ? '#e03c31' :
-                        _ext==='zip'||_ext==='rar'  ? '#f59e0b' :
-                        'var(--accent)'
+                      const _iconColor = getFileIconColor(_ext)
                       const _extLabel = _ext.toUpperCase()
                       return (
                       <div style={{ position:'relative', display:'inline-flex', maxWidth:340 }}>
@@ -5890,6 +6364,46 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
                       }
 
                                             // ── 일반 텍스트 말풍선 ──
+                      // [NEW 2026-09-15] 편집 중이면 같은 자리에 입력 박스를 띄운다.
+                      if (editingMsg?.id === msg.id) {
+                        return (
+                          <div style={{ position:'relative', display:'inline-block', maxWidth:'100%',
+                            width: isMobile ? 240 : 320, background:'#ffffff',
+                            border:'1px solid var(--accent)', boxShadow:'0 1px 2px rgba(0,0,0,0.05)',
+                            borderRadius: isMine ? '14px 4px 14px 14px' : '4px 14px 14px 14px',
+                            padding:'8px 10px', textAlign:'left' }}>
+                            <textarea
+                              autoFocus
+                              value={editingMsg.draft}
+                              onChange={e => setEditingMsg(v => ({ ...v, draft: e.target.value }))}
+                              onKeyDown={e => {
+                                if (e.key === 'Escape') { e.preventDefault(); setEditingMsg(null) }
+                                // Enter 저장 / Shift+Enter 줄바꿈 — 입력창과 동일 규약
+                                if (e.key === 'Enter' && !e.shiftKey) {
+                                  e.preventDefault(); saveEdit(msg, editingMsg.draft)
+                                }
+                              }}
+                              rows={Math.min(8, Math.max(1, String(editingMsg.draft).split('\n').length))}
+                              style={{ width:'100%', border:'none', outline:'none', resize:'none',
+                                fontSize:13, lineHeight:1.5, color:'#1c1c1e', background:'transparent',
+                                fontFamily:'inherit', padding:'2px 2px 6px' }}/>
+                            <div style={{ display:'flex', alignItems:'center', justifyContent:'flex-end',
+                              gap:8, borderTop:'.5px solid #e5e7eb', paddingTop:6 }}>
+                              <span style={{ fontSize:11, color:'#9ca3af', marginRight:'auto' }}>Esc 취소 · Enter 저장</span>
+                              <button onClick={() => setEditingMsg(null)}
+                                style={{ fontSize:12, padding:'3px 10px', borderRadius:6, cursor:'pointer',
+                                  border:'.5px solid #d1d5db', background:'#fff', color:'#374151', fontFamily:'inherit' }}>
+                                취소
+                              </button>
+                              <button onClick={() => saveEdit(msg, editingMsg.draft)}
+                                style={{ fontSize:12, padding:'4px 11px', borderRadius:6, cursor:'pointer',
+                                  border:'none', background:'var(--accent)', color:'#fff', fontFamily:'inherit' }}>
+                                저장
+                              </button>
+                            </div>
+                          </div>
+                        )
+                      }
                       return (
                         <div style={{ position:'relative', display:'inline-block', maxWidth:'100%' }}>
                           <div
@@ -5949,11 +6463,18 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
                       display:'flex', alignItems:'flex-end',
                       justifyContent: isMine ? 'flex-end' : 'flex-start' }}>
                       <span className="msg-time" style={{
-                        fontSize:11, color:'var(--text-3,#9ca3af)', whiteSpace:'nowrap', lineHeight:1,
+                        fontSize:11, color:'var(--text-3,#9ca3af)', whiteSpace:'nowrap', lineHeight:1.35,
                         position:'absolute', bottom:0,
+                        display:'flex', flexDirection:'column',
+                        alignItems: isMine ? 'flex-end' : 'flex-start',
                         right: isMine ? 0 : 'auto', left: isMine ? 'auto' : 0,
                       }}>
-                        {(!sameAsNext || i === _msgs.length - 1) && msg.createdAt ? fmtTime(msg.createdAt, true) : ''}
+                        {/* [NEW 2026-09-15] 편집된 메시지 표시 — 작성일시 바로 위, 시간 기준 우측정렬 */}
+                        {msg.editedAt && !msg.isDeleted && (
+                          <span style={{ fontSize:10, color:'var(--accent)', alignSelf:'flex-end' }}
+                            title={`수정: ${new Date(msg.editedAt).toLocaleString('ko-KR')}`}>수정됨</span>
+                        )}
+                        <span>{(!sameAsNext || i === _msgs.length - 1) && msg.createdAt ? fmtTime(msg.createdAt, true) : ''}</span>
                       </span>
                     {!isMobile && (
                       <div className="msg-hover-actions" style={{ display:'none', gap:4,
@@ -6005,6 +6526,24 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
                           </button>
                         )}
                         {/* [REMOVED 2026-04-26] 다운로드 — 이미지/파일 풍선 우측 상단 오버레이로 이동 */}
+                        {/* [NEW 2026-09-15] 편집 — 내가 보낸 텍스트 메시지만 (파일/이미지/삭제건 제외) */}
+                        {isMine && !msg.isDeleted && (msg.type || msg.msg_type) === 'text' && (
+                          <button title="편집"
+                            onClick={e => { e.stopPropagation()
+                              setEditingMsg({ id: msg.id, draft: msg.content || '' }) }}
+                            style={{ width:28, height:28, borderRadius:'50%',
+                              border:'0.5px solid #d1d5db', background:'#ffffff',
+                              display:'flex', alignItems:'center', justifyContent:'center',
+                              cursor:'pointer', padding:0, color:'#374151',
+                              transition:'background-color .12s, border-color .12s, color .12s' }}
+                            onMouseEnter={ev=>{ev.currentTarget.style.background='#eff6ff';ev.currentTarget.style.borderColor='#93c5fd';ev.currentTarget.style.color='#2563eb'}}
+                            onMouseLeave={ev=>{ev.currentTarget.style.background='#ffffff';ev.currentTarget.style.borderColor='#d1d5db';ev.currentTarget.style.color='#374151'}}>
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="M12 20h9"/>
+                              <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>
+                            </svg>
+                          </button>
+                        )}
                         {isMine && (
                           <button title="삭제"
                             onClick={e => { e.stopPropagation()
@@ -6068,6 +6607,36 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
                 )
               })()}
               <div ref={bottomRef}/>
+              {/* [NEW 2026-10-01] 하단 레이어 — 맨 아래로 버튼 · 새 메시지 수 · 미리보기 */}
+              <div style={{ position:'sticky', bottom:0, height:0, zIndex:6, flexShrink:0 }}>
+                {scrollUi.bottom && newBelowLast && (
+                  <div onClick={e => { e.stopPropagation(); jumpToBottom() }}
+                    style={{ position:'absolute', bottom:6, left:0, right:46, padding:'7px 10px', borderRadius:10,
+                      background:'var(--bg-card, #fff)', border:'0.5px solid var(--border-s, #d1d5db)',
+                      boxShadow:'0 2px 6px rgba(0,0,0,.08)', fontSize:12, cursor:'pointer',
+                      whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', color:'var(--text-1, #222)' }}>
+                    <b style={{ fontWeight:500, marginRight:6 }}>{newBelowLast.senderName || ''}</b>
+                    {(newBelowLast.type || newBelowLast.msg_type) === 'text' || !(newBelowLast.type || newBelowLast.msg_type)
+                      ? String(newBelowLast.content || '')
+                      : (newBelowLast.fileName || '새 메시지')}
+                  </div>
+                )}
+                {scrollUi.bottom && (
+                  <button type="button" title="맨 아래로" aria-label="맨 아래로"
+                    onClick={e => { e.stopPropagation(); jumpToBottom() }}
+                    style={{ position:'absolute', bottom:4, right:2, width:34, height:34, borderRadius:'50%',
+                      border:'0.5px solid var(--border-s, #d1d5db)', background:'var(--bg-card, #fff)',
+                      boxShadow:'0 2px 6px rgba(0,0,0,.12)', cursor:'pointer', display:'flex',
+                      alignItems:'center', justifyContent:'center', color:'var(--text-2, #555)', padding:0 }}>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                    {newBelow > 0 && (
+                      <span style={{ position:'absolute', top:-6, right:-6, minWidth:16, padding:'1px 5px',
+                        borderRadius:9, background:'var(--accent, #1E3A8A)', color:'#fff', fontSize:10,
+                        fontWeight:600, lineHeight:'14px' }}>{newBelow > 999 ? '999+' : newBelow}</span>
+                    )}
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* 입력창 */}
@@ -6181,7 +6750,7 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
                       "지금 무엇으로 들어가는지"가 진입 시점에 드러나지 않았다.
                     · 변경: 진입 시점에 모드를 확정한다. 통화방=파랑(--accent), 강의방=초록(#059669).
                     [경고] 색상은 통화창 헤더 배지·초대 버튼과 짝을 이룬다. 한쪽만 바꾸지 말 것. */}
-                {!isBotRoom && (() => {
+                {!isBotRoom && !(liveRoom?.isSelf ?? room?.isSelf) && (() => {
                   // [FIX 2026-08-07] 카드별로 각자의 사유를 쓴다.
                   //   통화=voiceDisabledReason / 강의=videoDisabledReason.
                   //   두 값은 조건이 다르다(예: 강의 진행 중이면 통화만 막히고, 통화 진행 중이면 강의만 막힘).
@@ -6493,6 +7062,19 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
 
                 {/* [NEW 2026-06-24] 1:1 차단/차단해제 — 우측 패널에서도 접근 */}
                 {!isGroup && otherId && (() => {
+                  // [NEW 2026-09-16] 시스템 계정은 차단 대상이 아니다 → 비활성 행으로 표시
+                  if (isSystemPeer) {
+                    return (
+                      <div title="시스템 계정은 차단할 수 없습니다"
+                        style={{ width:'100%', padding:'9px 14px', display:'flex', alignItems:'center',
+                          gap:10, fontSize:12.5, fontWeight:500, color:'#9CA3AF', cursor:'not-allowed' }}>
+                        <span style={{ width:32, height:32, borderRadius:9, display:'flex', alignItems:'center', justifyContent:'center', color:'#9CA3AF' }}>
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>
+                        </span>
+                        차단하기
+                      </div>
+                    )
+                  }
                   // 서버는 차단된 방 status 를 'blocked'(방향 무관)으로 내려줌.
                   //   방향은 otherUser.contactStatus 로만 구분: blocked_by_me=내가 / blocked_by_them=상대가
                   const blockedByThem = otherUser?.contactStatus === 'blocked_by_them'
@@ -6531,6 +7113,17 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
                 })()}
 
                 {/* 채팅방 나가기 — [FIX 2026-06-05] closePanel() 제거: 나가기 확인 팝업이 떠도 패널 유지 */}
+                {/* [NEW 2026-09-16] 시스템 계정과의 1:1 은 나갈 수 없다 */}
+                {isSystemPeer ? (
+                  <div title="시스템 계정과의 대화는 나갈 수 없습니다"
+                    style={{ width:'100%', padding:'9px 14px', display:'flex', alignItems:'center',
+                      gap:10, fontSize:12.5, fontWeight:500, color:'#9CA3AF', cursor:'not-allowed' }}>
+                    <span style={{ width:32, height:32, borderRadius:9, display:'flex', alignItems:'center', justifyContent:'center', color:'#9CA3AF' }}>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+                    </span>
+                    채팅방 나가기
+                  </div>
+                ) : (
                 <button onClick={() => { leaveRoom() }}
                   style={{ width:'100%', padding:'9px 14px', border:'none', background:'none', cursor:'pointer',
                     display:'flex', alignItems:'center', gap:10, fontSize:12.5, fontWeight:500, color:'#dc2626', fontFamily:'inherit', textAlign:'left' }}
@@ -6541,6 +7134,7 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
                   </span>
                   채팅방 나가기
                 </button>
+                )}
 
                 {fmtStartDate(roomCreated) && (
                   <div style={{ padding:'14px 14px 18px', textAlign:'center', fontSize:10.5, color:'var(--text-3)', marginTop:4 }}>
@@ -6924,6 +7518,29 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
               <span>상세 정보</span>
             </button>
 
+            {/* [NEW 2026-09-15] 편집 (내 텍스트 메시지만) */}
+            {longPressMenu.isMine && !longPressMenu.msg?.isDeleted
+              && (longPressMenu.msg?.type || longPressMenu.msg?.msg_type) === 'text' && (
+              <button
+                onClick={() => {
+                  const m = longPressMenu.msg
+                  setLongPressMenu(null)
+                  setEditingMsg({ id: m.id, draft: m.content || '' })
+                }}
+                style={{ display:'flex', alignItems:'center', gap:11, width:'100%',
+                  height:46, padding:'0 14px', border:'none', background:'none',
+                  cursor:'pointer', fontSize:14, color:'#111', textAlign:'left',
+                  borderRadius:9, fontFamily:'inherit',
+                  WebkitTapHighlightColor:'transparent',
+                }}>
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#374151" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 20h9"/>
+                  <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>
+                </svg>
+                <span>편집</span>
+              </button>
+            )}
+
             {/* 삭제 (내 메시지만) */}
             {longPressMenu.isMine && (
               <button
@@ -7085,20 +7702,22 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
               background:'rgba(0,0,0,0.4)',
               color:'#fff',
             }}>
-            <button
-              onClick={() => setImagePreview(null)}
-              style={{
-                width:36, height:36, borderRadius:18,
-                background:'rgba(255,255,255,0.15)', border:'none',
-                color:'#fff', cursor:'pointer',
-                display:'flex', alignItems:'center', justifyContent:'center',
-              }}>
+            {/* [NEW 2026-09-13] 파일 유형 아이콘 — 파일 버블의 확장자 아이콘과 같은 역할.
+                닫기 버튼이 우측으로 빠지면서 비어 버린 좌측을 채우고, 무엇을 보고 있는지
+                한눈에 알 수 있게 한다. */}
+            <div style={{
+              width:34, height:34, borderRadius:8, flexShrink:0,
+              background:'rgba(255,255,255,0.14)',
+              display:'flex', alignItems:'center', justifyContent:'center',
+              color:'rgba(255,255,255,0.9)',
+            }}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none"
-                stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                <line x1="18" y1="6" x2="6" y2="18"/>
-                <line x1="6" y1="6" x2="18" y2="18"/>
+                stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="4.5" width="18" height="15" rx="2.5"/>
+                <circle cx="8.5" cy="9.5" r="1.6"/>
+                <path d="M21 15.5l-4.5-4.5L7 19.5"/>
               </svg>
-            </button>
+            </div>
             <div style={{ flex:1, minWidth:0 }}>
               <div style={{
                 fontSize:14, fontWeight:500,
@@ -7115,6 +7734,24 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
                 )}
               </div>
             </div>
+            {/* [NEW 2026-09-13] 미리보기에서도 이미지 복사 */}
+            {CAN_COPY_IMAGE && (
+              <button
+                onClick={e => { e.stopPropagation(); copyImageToClipboard(imagePreview.url) }}
+                title="이미지 복사"
+                style={{
+                  width:36, height:36, borderRadius:18, border:'none',
+                  background:'rgba(255,255,255,0.15)',
+                  color:'#fff', cursor:'pointer', marginRight:8,
+                  display:'flex', alignItems:'center', justifyContent:'center',
+                }}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none"
+                  stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="8.5" y="8.5" width="11" height="11" rx="2"/>
+                  <path d="M15.5 5.5H6a1.5 1.5 0 0 0-1.5 1.5v9.5"/>
+                </svg>
+              </button>
+            )}
             <a
               href={imagePreview.url}
               download={imagePreview.msg?.fileName}
@@ -7135,6 +7772,22 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
                 <line x1="12" y1="15" x2="12" y2="3"/>
               </svg>
             </a>
+            {/* [CHANGE 2026-09-13] 닫기 버튼을 헤더 우측 끝으로 이동.
+                복사·다운로드와 한 묶음으로 두어 조작 지점을 한쪽에 모은다. */}
+            <button
+              onClick={() => setImagePreview(null)}
+              style={{
+                width:36, height:36, borderRadius:18,
+                background:'rgba(255,255,255,0.15)', border:'none',
+                color:'#fff', cursor:'pointer',
+                display:'flex', alignItems:'center', justifyContent:'center',
+              }}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none"
+                stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <line x1="18" y1="6" x2="6" y2="18"/>
+                <line x1="6" y1="6" x2="18" y2="18"/>
+              </svg>
+            </button>
           </div>
 
           {/* 이미지 영역 */}
@@ -7589,13 +8242,20 @@ function fmtFileSize(b) {
   return (b / 1024).toFixed(1) + ' KB'
 }
 
+// [CHANGE 2026-09-15] 확장자별 아이콘 색 — 말풍선(파일 버블)과 첨부 파일함이 같은 표를 쓴다.
+//   [경고] 한쪽만 고치면 같은 파일이 두 화면에서 다른 색으로 보인다. 반드시 여기서만 수정할 것.
 function getFileIconColor(ext) {
-  if (ext === 'xlsx' || ext === 'xls') return '#217346'
-  if (ext === 'docx' || ext === 'doc') return '#2b579a'
-  if (ext === 'pptx' || ext === 'ppt') return '#d24726'
-  if (ext === 'pdf') return '#e03c31'
-  if (ext === 'zip' || ext === 'rar') return '#f59e0b'
-  return '#6b7280'
+  if (ext === 'xlsx' || ext === 'xls' || ext === 'csv')  return '#217346'
+  if (ext === 'docx' || ext === 'doc')                   return '#2b579a'
+  if (ext === 'pptx' || ext === 'ppt')                   return '#d24726'
+  if (ext === 'pdf')                                     return '#e03c31'
+  if (ext === 'hwp'  || ext === 'hwpx')                  return '#0f7bc4'
+  if (ext === 'zip'  || ext === 'rar' || ext === '7z')   return '#f59e0b'
+  if (ext === 'txt'  || ext === 'log' || ext === 'md')   return '#6b7280'
+  if (/^(png|jpe?g|gif|webp|svg|bmp|heic)$/.test(ext))   return '#7c4dff'
+  if (/^(mp4|mov|avi|webm|mkv|m4v)$/.test(ext))          return '#0f766e'
+  if (/^(mp3|wav|m4a|aac|ogg)$/.test(ext))               return '#be185d'
+  return 'var(--accent)'
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -7684,17 +8344,193 @@ function RoomDrawer({ roomId, roomName, initialTab = 'media', onClose, inline = 
   const isVideo = n => n && /\.(mp4|mov|avi|webm|mkv|m4v)$/i.test(n)
   const nameOf  = f => f.fileName || f.fileUrl || f.url || ''
   const isMedia = f => { const n = typeof f === 'string' ? f : nameOf(f); return isImage(n) || isVideo(n) }
-  const fmtSize = b => { if (!b) return ''; if (b < 1024) return `${b}B`; if (b < 1048576) return `${(b/1024).toFixed(1)}KB`; return `${(b/1048576).toFixed(1)}MB` }
+  // [CHANGE 2026-09-13] 최소 단위 KB
+  const fmtSize = b => { if (!b) return ''; if (b < 1048576) return `${Math.max(0.1, b/1024).toFixed(1)}KB`; return `${(b/1048576).toFixed(1)}MB` }
   const fmtDate = iso => { if (!iso) return ''; const d = new Date(iso); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}` }
   const fmtDateFull = iso => { if (!iso) return ''; const d = new Date(iso); return `${d.getFullYear()}년 ${d.getMonth()+1}월 ${d.getDate()}일` }
   const mediaFiles = files.filter(f => isMedia(f))
   const docFiles   = files.filter(f => !isMedia(f))
+  // [CHANGE 2026-09-15 v2] 첨부함 미리보기를 대화창 이미지 미리보기와 같은 뷰어로 통일.
+  //   · 헤더(파일명 · 보낸사람 · 시각) + 다운로드 + 닫기(X) — 대화창 라이트박스와 동일 구성.
+  //   · 이미지/동영상/PDF/텍스트는 창 안에서 바로 본다.
+  //   · 오피스·한글 문서는 브라우저가 렌더하지 못하므로 '새 창으로 열기 / 다운로드' 안내를 띄운다.
+  //   [경고] 닫기 버튼을 제거하지 말 것. Electron 에서 오버레이가 화면을 덮으면
+  //          이 버튼이 유일한 탈출구다(이전 버전에서 앱을 못 닫는 장애가 있었다).
+  const extOf     = f => (nameOf(f).split('.').pop() || '').toLowerCase()
+  const isPdf     = f => extOf(f) === 'pdf'
+  const isText    = f => /^(txt|log|md|csv|json|xml)$/.test(extOf(f))
+  const canInline = f => isMedia(f) || isPdf(f) || isText(f)
+
   const openPreview = (f, list, idx) => {
     const url = f.fileUrl || f.url || ''
-    setPreview({ url, name: f.fileName, isVideo: isVideo(nameOf(f)), list, idx })
+    if (!url) return
+    setPreview({
+      url, name: f.fileName, file: f,
+      isVideo: isVideo(nameOf(f)), isImage: isImage(nameOf(f)),
+      isPdf: isPdf(f), isText: isText(f), inline: canInline(f),
+      list, idx,
+    })
   }
   const prevItem = () => { if (preview?.idx > 0) openPreview(preview.list[preview.idx-1], preview.list, preview.idx-1) }
   const nextItem = () => { if (preview && preview.idx < preview.list.length-1) openPreview(preview.list[preview.idx+1], preview.list, preview.idx+1) }
+  const openExternalUrl = (u) => {
+    const abs = (() => { try { return new URL(u, window.location.origin).href } catch { return u } })()
+    try { if (window.talkDesktop?.openExternal) { window.talkDesktop.openExternal(abs); return } } catch {}
+    let w = null
+    try { w = window.open(abs, '_blank', 'noopener,noreferrer') } catch {}
+    if (w) return
+    // [경고 2026-09-15] 새 창을 못 열어도 절대 window.location.href 로 이동하지 말 것.
+    //   Electron 은 앱 창 자체가 그 파일로 이동해 버려 대화창으로 돌아올 방법이 없어진다
+    //   (실제로 '미리보기를 닫지 못함' 장애가 여기서 났다). 미리보기는 그대로 두고 알리기만 한다.
+    window.dispatchEvent(new CustomEvent('at:toast',
+      { detail: { msg: '새 창을 열 수 없습니다. 다운로드를 이용해 주세요.', type: 'error' } }))
+  }
+
+  const ovBtn = {
+    width:36, height:36, borderRadius:18, border:'none', flexShrink:0,
+    background:'rgba(255,255,255,0.15)', color:'#fff', cursor:'pointer',
+    textDecoration:'none', display:'flex', alignItems:'center', justifyContent:'center',
+  }
+  const navBtn = side => ({
+    position:'absolute', [side]:12, top:'50%', transform:'translateY(-50%)',
+    width:40, height:40, borderRadius:20, border:'none',
+    background:'rgba(255,255,255,0.12)', color:'#fff', fontSize:24, lineHeight:1,
+    display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer',
+  })
+
+  // [CHANGE 2026-09-15] embed/inline/drawer 3벌로 복붙돼 있던 오버레이를 하나로 통합.
+  const PreviewLayer = preview ? createPortal(
+    <div onClick={() => setPreview(null)}
+      style={{ position:'fixed', inset:0, background:'rgba(0,0,0,0.92)', zIndex:99999,
+        display:'flex', flexDirection:'column' }}>
+      {/* 헤더 — 대화창 미리보기와 동일 */}
+      <div onClick={e => e.stopPropagation()}
+        style={{ flexShrink:0, padding:'14px 18px',
+          paddingTop:'max(14px, env(safe-area-inset-top, 14px))',
+          display:'flex', alignItems:'center', gap:12,
+          background:'rgba(0,0,0,0.4)', color:'#fff' }}>
+        <div style={{ width:34, height:34, borderRadius:8, flexShrink:0,
+          background: preview.isImage || preview.isVideo ? 'rgba(255,255,255,0.14)' : getFileIconColor(extOf(preview.file || {})),
+          display:'flex', alignItems:'center', justifyContent:'center', color:'rgba(255,255,255,0.92)' }}>
+          {preview.isImage || preview.isVideo ? (
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none"
+              stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="4.5" width="18" height="15" rx="2.5"/>
+              <circle cx="8.5" cy="9.5" r="1.6"/>
+              <path d="M21 15.5l-4.5-4.5L7 19.5"/>
+            </svg>
+          ) : (
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none"
+              stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+              <polyline points="14 2 14 8 20 8"/>
+            </svg>
+          )}
+        </div>
+        <div style={{ flex:1, minWidth:0 }}>
+          <div style={{ fontSize:14, fontWeight:500, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>
+            {preview.name || '첨부파일'}
+          </div>
+          <div style={{ fontSize:11, color:'rgba(255,255,255,0.7)', marginTop:2 }}>
+            {preview.file?.senderName || '-'}
+            {preview.file?.createdAt && (
+              <> · {new Date(preview.file.createdAt).toLocaleString('ko-KR', {
+                month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit' })}</>
+            )}
+            {preview.file?.fileSize ? ` · ${fmtSize(preview.file.fileSize)}` : ''}
+          </div>
+        </div>
+        <button onClick={e => { e.stopPropagation(); openExternalUrl(preview.url) }}
+          title="새 창으로 열기" aria-label="새 창으로 열기" style={{ ...ovBtn, marginRight:8 }}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none"
+            stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M15 3h6v6"/><path d="M10 14 21 3"/>
+            <path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/>
+          </svg>
+        </button>
+        <a href={preview.url} download={preview.name} target="_blank" rel="noreferrer"
+          onClick={e => e.stopPropagation()} title="다운로드" aria-label="다운로드"
+          style={{ ...ovBtn, marginRight:8 }}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none"
+            stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+        </a>
+        <button onClick={e => { e.stopPropagation(); setPreview(null) }}
+          title="닫기" aria-label="닫기" style={ovBtn}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none"
+            stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+
+      {/* 본문 */}
+      <div onClick={() => setPreview(null)}
+        style={{ flex:1, position:'relative', display:'flex', alignItems:'center',
+          justifyContent:'center', padding:20, overflow:'auto', minHeight:0 }}>
+        {preview.isVideo ? (
+          <video src={preview.url} controls autoPlay onClick={e => e.stopPropagation()}
+            style={{ maxWidth:'100%', maxHeight:'100%', borderRadius:8 }}/>
+        ) : preview.isImage ? (
+          <img src={preview.url} alt={preview.name} onClick={e => e.stopPropagation()}
+            style={{ maxWidth:'100%', maxHeight:'100%', objectFit:'contain', cursor:'zoom-out' }}/>
+        ) : preview.inline ? (
+          <iframe src={preview.url} title={preview.name} onClick={e => e.stopPropagation()}
+            style={{ width:'100%', height:'100%', minHeight:'60vh', border:'none',
+              borderRadius:8, background:'#fff' }}/>
+        ) : (
+          /* 브라우저가 렌더할 수 없는 형식 — 새 창/다운로드로 안내 */
+          <div onClick={e => e.stopPropagation()}
+            style={{ background:'rgba(255,255,255,0.08)', borderRadius:14, padding:'28px 26px',
+              textAlign:'center', color:'#fff', maxWidth:340 }}>
+            <div style={{ width:56, height:66, borderRadius:8, margin:'0 auto 14px',
+              background:getFileIconColor(extOf(preview.file || {})),
+              display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', gap:2 }}>
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none"
+                stroke="rgba(255,255,255,0.9)" strokeWidth="1.8" strokeLinecap="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                <polyline points="14 2 14 8 20 8"/>
+              </svg>
+              <span style={{ fontSize:9, letterSpacing:.4 }}>{extOf(preview.file || {}).slice(0,4).toUpperCase()}</span>
+            </div>
+            <div style={{ fontSize:13, fontWeight:500, wordBreak:'break-all' }}>{preview.name}</div>
+            <div style={{ fontSize:11.5, color:'rgba(255,255,255,0.65)', marginTop:8, lineHeight:1.6 }}>
+              이 형식은 창 안에서 바로 볼 수 없습니다.<br/>새 창으로 열거나 내려받아 확인하세요.
+            </div>
+            <div style={{ display:'flex', gap:8, justifyContent:'center', marginTop:16 }}>
+              <button onClick={() => openExternalUrl(preview.url)}
+                style={{ fontFamily:'inherit', fontSize:12.5, padding:'7px 14px', borderRadius:8,
+                  border:'none', background:'var(--accent)', color:'#fff', cursor:'pointer' }}>
+                새 창으로 열기
+              </button>
+              <a href={preview.url} download={preview.name}
+                style={{ fontFamily:'inherit', fontSize:12.5, padding:'7px 14px', borderRadius:8,
+                  border:'1px solid rgba(255,255,255,0.3)', color:'#fff', textDecoration:'none' }}>
+                다운로드
+              </a>
+            </div>
+          </div>
+        )}
+
+        {preview.list?.length > 1 && (
+          <>
+            <button onClick={e => { e.stopPropagation(); prevItem() }} aria-label="이전"
+              style={{ ...navBtn('left'), opacity: preview.idx > 0 ? 1 : 0.25 }}>‹</button>
+            <button onClick={e => { e.stopPropagation(); nextItem() }} aria-label="다음"
+              style={{ ...navBtn('right'), opacity: preview.idx < preview.list.length-1 ? 1 : 0.25 }}>›</button>
+            <div style={{ position:'absolute', bottom:10, left:0, right:0, textAlign:'center',
+              fontSize:12, color:'rgba(255,255,255,0.5)' }}>
+              {preview.idx+1} / {preview.list.length} · 닫기 Esc
+            </div>
+          </>
+        )}
+      </div>
+    </div>,
+    document.body
+  ) : null
 
   const TS = active => ({
     padding:'8px 12px', border:'none', background:'none', cursor:'pointer', fontSize:13,
@@ -7782,18 +8618,34 @@ function RoomDrawer({ roomId, roomName, initialTab = 'media', onClose, inline = 
                 공유된 파일이 없습니다
               </div>
             : <div>
-                {docFiles.map((f,i) => (
+                {docFiles.map((f,i) => {
+                  // [CHANGE 2026-09-15] 대화창 파일 말풍선과 동일한 확장자 아이콘 사용
+                  const ext = (f.fileName || '').split('.').pop().toLowerCase()
+                  return (
                   <a key={f.id||i} href={f.fileUrl||f.url||'#'} target="_blank" rel="noopener noreferrer"
+                    onClick={e => { e.preventDefault(); openPreview(f, docFiles, i) }}
                     style={{ display:'flex', alignItems:'center', gap:12, padding:'12px 20px',
                       borderBottom:'.5px solid var(--border-s)', textDecoration:'none', color:'var(--text-1)' }}>
-                    <div style={{ width:36, height:36, borderRadius:8, background:'var(--accent-light)',
-                      display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0, fontSize:16 }}>📄</div>
+                    <div style={{ width:32, height:38, borderRadius:6, flexShrink:0,
+                      background: getFileIconColor(ext),
+                      display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', gap:1 }}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none"
+                        stroke="rgba(255,255,255,0.9)" strokeWidth="1.8" strokeLinecap="round">
+                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                        <polyline points="14 2 14 8 20 8"/>
+                      </svg>
+                      <span style={{ fontSize:7.5, color:'#fff', fontWeight:400, letterSpacing:.4,
+                        maxWidth:28, overflow:'hidden', textOverflow:'clip', whiteSpace:'nowrap' }}>
+                        {ext.slice(0,4).toUpperCase()}
+                      </span>
+                    </div>
                     <div style={{ flex:1, minWidth:0 }}>
                       <div style={{ fontSize:13, fontWeight:500, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{f.fileName}</div>
                       <div style={{ fontSize:11, color:'var(--text-3)', marginTop:2 }}>{fmtSize(f.fileSize)} · {fmtDateFull(f.createdAt)}</div>
                     </div>
                   </a>
-                ))}
+                  )
+                })}
               </div>
         )}
         {tab==='noti' && (
@@ -7809,42 +8661,13 @@ function RoomDrawer({ roomId, roomName, initialTab = 'media', onClose, inline = 
     <div style={{ display:'flex', flexDirection:'column', maxHeight:340, overflow:'hidden',
       background:'transparent' }}>
       {Inner}
-      {preview && (
-        <div style={{ position:'fixed', inset:0, zIndex:3000, background:'rgba(0,0,0,0.9)',
-          display:'flex', alignItems:'center', justifyContent:'center' }}
-          onClick={()=>setPreview(null)}>
-          <button onClick={prevItem} style={{ position:'absolute', left:16, color:'#fff', fontSize:32, background:'none', border:'none', cursor:'pointer', opacity: preview.idx>0?1:0.2 }}>‹</button>
-          <div onClick={e=>e.stopPropagation()} style={{ maxWidth:'90vw', maxHeight:'80vh', display:'flex', alignItems:'center', justifyContent:'center' }}>
-            {preview.isVideo
-              ? <video src={preview.url} controls autoPlay style={{ maxWidth:'90vw', maxHeight:'80vh', borderRadius:8 }}/>
-              : <img src={preview.url} alt={preview.name} style={{ maxWidth:'90vw', maxHeight:'80vh', borderRadius:8, objectFit:'contain' }}/>
-            }
-          </div>
-          <button onClick={nextItem} style={{ position:'absolute', right:16, color:'#fff', fontSize:32, background:'none', border:'none', cursor:'pointer', opacity: preview.idx<preview.list.length-1?1:0.2 }}>›</button>
-        </div>
-      )}
+      {PreviewLayer}
     </div>
   ) : inline ? (
     <div style={{ display:'flex', flexDirection:'column', height:'100%', overflow:'hidden',
       background:'var(--bg-surface)' }}>
       {Inner}
-      {preview && (
-        <div style={{ position:'fixed', inset:0, zIndex:3000, background:'rgba(0,0,0,0.9)',
-          display:'flex', alignItems:'center', justifyContent:'center' }}
-          onClick={()=>setPreview(null)}>
-          <button onClick={prevItem} style={{ position:'absolute', left:16, color:'#fff', fontSize:32, background:'none', border:'none', cursor:'pointer', opacity: preview.idx>0?1:0.2 }}>‹</button>
-          <div onClick={e=>e.stopPropagation()} style={{ maxWidth:'90vw', maxHeight:'80vh', display:'flex', alignItems:'center', justifyContent:'center' }}>
-            {preview.isVideo
-              ? <video src={preview.url} controls autoPlay style={{ maxWidth:'90vw', maxHeight:'80vh', borderRadius:8 }}/>
-              : <img src={preview.url} alt={preview.name} style={{ maxWidth:'90vw', maxHeight:'80vh', borderRadius:8, objectFit:'contain' }}/>
-            }
-          </div>
-          <button onClick={nextItem} style={{ position:'absolute', right:16, color:'#fff', fontSize:32, background:'none', border:'none', cursor:'pointer', opacity: preview.idx<preview.list.length-1?1:0.2 }}>›</button>
-          <div style={{ position:'absolute', bottom:16, left:0, right:0, textAlign:'center', fontSize:12, color:'rgba(255,255,255,0.5)' }}>
-            {preview.idx+1} / {preview.list.length}
-          </div>
-        </div>
-      )}
+      {PreviewLayer}
     </div>
   ) : (
     <>
@@ -7856,23 +8679,7 @@ function RoomDrawer({ roomId, roomName, initialTab = 'media', onClose, inline = 
         {Inner}
       </div>
     </div>
-    {preview && (
-      <div style={{ position:'fixed', inset:0, zIndex:3000, background:'rgba(0,0,0,0.9)',
-        display:'flex', alignItems:'center', justifyContent:'center' }}
-        onClick={()=>setPreview(null)}>
-        <button onClick={prevItem} style={{ position:'absolute', left:16, color:'#fff', fontSize:32, background:'none', border:'none', cursor:'pointer', opacity: preview.idx>0?1:0.2 }}>‹</button>
-        <div onClick={e=>e.stopPropagation()} style={{ maxWidth:'90vw', maxHeight:'80vh', display:'flex', alignItems:'center', justifyContent:'center' }}>
-          {preview.isVideo
-            ? <video src={preview.url} controls autoPlay style={{ maxWidth:'90vw', maxHeight:'80vh', borderRadius:8 }}/>
-            : <img src={preview.url} alt={preview.name} style={{ maxWidth:'90vw', maxHeight:'80vh', borderRadius:8, objectFit:'contain' }}/>
-          }
-        </div>
-        <button onClick={nextItem} style={{ position:'absolute', right:16, color:'#fff', fontSize:32, background:'none', border:'none', cursor:'pointer', opacity: preview.idx<preview.list.length-1?1:0.2 }}>›</button>
-        <div style={{ position:'absolute', bottom:16, left:0, right:0, textAlign:'center', fontSize:12, color:'rgba(255,255,255,0.5)' }}>
-          {preview.idx+1} / {preview.list.length}
-        </div>
-      </div>
-    )}
+    {PreviewLayer}
     </>
   )
 }

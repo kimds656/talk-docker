@@ -18,9 +18,12 @@
 import { useEffect, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 
-/* ── 스토어 URL (실제 publish 시 수정) ───────────────────────── */
-const PLAY_STORE_URL  = 'https://play.google.com/store/apps/details?id=com.kfs.assettalk'
-const APP_STORE_URL   = 'https://apps.apple.com/app/idXXXXXXXXX'
+/* ── 스토어 URL ─────────────────────────────────────────────── */
+// [CHANGE 2026-09-01] 실제 배포 주소 반영 (HelpModal.jsx QRSection 과 동일하게 유지)
+//   - Android 패키지명 정정: com.kfs.assettalk → com.kfs.assettalk.app
+//   - iOS: Unlisted App Distribution 도 App Store 정식 등록 상태이므로 표준 URL 사용
+const PLAY_STORE_URL  = 'https://play.google.com/store/apps/details?id=com.kfs.assettalk.app'
+const APP_STORE_URL   = 'https://apps.apple.com/app/id6777901864'
 
 /* ── UA / 환경 감지 ────────────────────────────────────────── */
 function detectEnv() {

@@ -6,9 +6,53 @@
 import { useEffect, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import useStore from '../store/useStore'
+import { authAPI } from '../api'
 import { ConsentNotice } from '../components/ui/LegalLinks'
 
 const API = (path) => `/talk/api${path}`
+
+/* ── [p5 2026-10-01] 모바일 브라우저 → 설치된 앱으로 열기 ───────────────
+   Android: intent:// (App Link 검증·포트 무관, 미설치 시 플레이스토어)
+   iOS    : assettalk:// 커스텀 스킴 (1.5초 내 앱 전환 없으면 앱스토어)
+   ※ iOS 는 스킴이 포함된 앱 버전 심사 통과 후 IOS_SCHEME_READY=true 로 변경 */
+const IOS_SCHEME_READY = false
+const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=com.kfs.assettalk.app'
+const APP_STORE_URL  = 'https://apps.apple.com/app/id6777901864'
+
+function AppOpenBar({ token }) {
+  const [hidden, setHidden] = useState(false)
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : ''
+  const isAndroid = /Android/i.test(ua)
+  const isIOS     = /iPhone|iPad|iPod/i.test(ua)
+  const inApp     = /AssetTalk\//i.test(ua)
+  if (hidden || inApp || !token) return null
+  if (!isAndroid && !(isIOS && IOS_SCHEME_READY)) return null
+
+  const openApp = () => {
+    if (isAndroid) {
+      window.location.href =
+        `intent://${window.location.host}/talk/invite/${token}` +
+        `#Intent;scheme=https;package=com.kfs.assettalk.app;` +
+        `S.browser_fallback_url=${encodeURIComponent(PLAY_STORE_URL)};end`
+      return
+    }
+    window.location.href = `assettalk://invite/${token}`
+    setTimeout(() => { if (!document.hidden) window.location.href = APP_STORE_URL }, 1500)
+  }
+
+  return (
+    <div style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 10,
+      background: '#f5f5ff', border: '0.5px solid #d9d8f5', display: 'flex', alignItems: 'center', gap: 8 }}>
+      <span style={{ flex: 1, fontSize: 12, color: '#3c3489', lineHeight: 1.4 }}>엣셋톡 앱이 설치돼 있나요?</span>
+      <button type="button" onClick={() => setHidden(true)}
+        style={{ border: 'none', background: 'none', fontSize: 12, color: '#8e8e93',
+          cursor: 'pointer', fontFamily: 'inherit', padding: '4px 6px' }}>브라우저에서 계속</button>
+      <button type="button" onClick={openApp}
+        style={{ border: 'none', borderRadius: 8, background: '#5856d6', color: '#fff', fontSize: 12,
+          fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', padding: '6px 10px' }}>앱에서 열기</button>
+    </div>
+  )
+}
 
 export default function InvitePage() {
   const { token }   = useParams()
@@ -33,6 +77,10 @@ export default function InvitePage() {
   const [forgotStatus,  setForgotStatus]  = useState('idle')
   const [forgotErrMsg,  setForgotErrMsg]  = useState('')
   const [reloadKey,     setReloadKey]     = useState(0)  // [FIX 2026-07-06] 재시도용
+  // [p3 2026-10-01] 회원 초대 — 같은 화면 로그인(비밀번호만) 후 자동 승인
+  const [memberPw,      setMemberPw]      = useState('')
+  const [memberErr,     setMemberErr]     = useState('')
+  const [memberBusy,    setMemberBusy]    = useState(false)
 
   // [FIX] 모바일 세로 스크롤 불가 — 전역 CSS 가 html/body/#root 에
   //   height:100dvh + overflow:hidden 을 걸어 화면이 잠긴다. 기존에는 래퍼에
@@ -134,6 +182,10 @@ export default function InvitePage() {
         if (cancelled) return
         if (data?.ok && data.roomId) {
           window.location.replace(`/talk/chat?openRoom=${data.roomId}`)
+        } else if (r.status === 403 || r.status === 409) {
+          // [p3 2026-10-01] 다른 계정 로그인(INVITE_EMAIL_MISMATCH) / 같은 회사(SAME_TENANT) → 안내 화면
+          setErrMsg(data?.error || '이 계정으로는 초대를 사용할 수 없습니다.')
+          setStatus('error')
         } else {
           window.location.replace('/talk/chat')
         }
@@ -416,10 +468,65 @@ export default function InvitePage() {
     )
   }
 
+  // [p3 2026-10-01] 수신자가 이미 가입 회원 → 로그인 후 초대자와 1:1 자동 연결
+  if (info?.inviteeIsMember) return (
+    <div style={wrap}>
+      <div style={{ ...card, alignItems: 'center', gap: 12 }}>
+        <Logo />
+        <AppOpenBar token={token} />
+        <p style={{ fontSize: 14, fontWeight: 600, color: '#1c1c1e', textAlign: 'center', margin: 0 }}>
+          엣셋톡 회원이시네요
+        </p>
+        <p style={{ fontSize: 12.5, color: '#636366', textAlign: 'center', lineHeight: 1.7, margin: 0 }}>
+          <strong>{info.inviterName}</strong>님{info.inviterTenant ? ` (${info.inviterTenant})` : ''}이 대화에 초대했습니다.<br/>
+          비밀번호를 입력하면 초대를 승인하고 1:1 대화가 연결됩니다.
+        </p>
+        <form style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 8 }}
+          onSubmit={async e => {
+            e.preventDefault()
+            if (!memberPw) { setMemberErr('비밀번호를 입력하세요.'); return }
+            setMemberBusy(true); setMemberErr('')
+            try {
+              const d = await authAPI.login(info.email, memberPw)
+              setAuth(d.token, d.user)   // → 위 자동참여 effect 가 /join 호출 → 대화방 이동
+            } catch (err) {
+              setMemberErr(err?.message || '로그인에 실패했습니다.')
+              setMemberBusy(false)
+            }
+          }}>
+          <input value={info.email || ''} readOnly
+            style={{ padding: '10px 12px', borderRadius: 10, border: '0.5px solid #e5e7eb',
+              background: '#f8f9fa', color: '#636366', fontSize: 13, fontFamily: 'inherit' }} />
+          <input type="password" autoFocus placeholder="비밀번호" value={memberPw}
+            onChange={e => { setMemberPw(e.target.value); setMemberErr('') }}
+            style={{ padding: '10px 12px', borderRadius: 10, border: '0.5px solid #d1d5db',
+              fontSize: 13, fontFamily: 'inherit' }} />
+          {memberErr && <p style={{ fontSize: 12, color: '#ef4444', margin: 0 }}>{memberErr}</p>}
+          <button type="submit" disabled={memberBusy}
+            style={{ marginTop: 2, width: '100%', padding: '11px 20px', borderRadius: 10, border: 'none',
+              background: '#5856d6', color: '#fff', fontSize: 14, fontWeight: 600,
+              cursor: memberBusy ? 'default' : 'pointer', opacity: memberBusy ? 0.7 : 1, fontFamily: 'inherit' }}>
+            {memberBusy ? '연결 중...' : '로그인하고 승인'}
+          </button>
+        </form>
+        <p style={{ fontSize: 11, color: '#aeaeb2', textAlign: 'center', margin: 0 }}>
+          이메일은 초대받은 계정으로 고정됩니다 ·{' '}
+          <button type="button" onClick={() => navigate(`/find-pw?email=${encodeURIComponent(info.email || '')}`)}
+            style={{ border: 'none', background: 'none', padding: 0, color: '#5856d6', fontSize: 11,
+              cursor: 'pointer', fontFamily: 'inherit' }}>비밀번호 찾기</button>
+        </p>
+      </div>
+    </div>
+  )
+
   return (
     <div style={wrap}>
       <div style={card}>
         <Logo />
+        {/* [p5] 신규 가입이 필요한 파트너(미가입)는 앱에서 가입 불가 → 버튼 미표시 */}
+        {(info?.alreadyRegistered || info?.inviteType === 'guest') && (
+          <div style={{ marginBottom: 12 }}><AppOpenBar token={token} /></div>
+        )}
 
         <div style={{ background: '#f8f9fa', borderRadius: 10, padding: '10px 14px',
           display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>

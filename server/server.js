@@ -703,7 +703,8 @@ async function loadAuthUser(userId) {
     const { rows } = await query(
       `SELECT u.id, u.is_active, u.is_admin, u.tenant_id, u.token_epoch,
               u.alias_seq, u.username, u.access_expires_at,
-              t.member_type, t.tenant_name
+              t.member_type, t.tenant_name, t.tenant_type,
+              t.is_active AS tenant_active
          FROM users u JOIN tenants t ON t.id = u.tenant_id
         WHERE u.id = $1 LIMIT 1`, [userId]
     )
@@ -758,6 +759,16 @@ function auth(req, res, next) {
       log.warn(`[auth] 비활성 계정 차단: ${decoded.id}`)
       return res.status(401).json({ error: '비활성화된 계정입니다.' })
     }
+    // [NEW 2026-09-13] 소속 회원사(테넌트) 비활성 → 사용 제한.
+    //   토큰이 무기한이라 이 게이트가 없으면 이미 로그인된 세션은 계속 살아 있다.
+    //   401 이 아니라 403 — 401 이면 클라 인터셉터가 토큰을 지우고 /login 으로
+    //   보내 재로그인 루프가 된다. code 로 분기해 /restricted 로 유도한다.
+    if (row.tenant_active === false) {
+      log.warn(`[auth] 비활성 회원사 차단: user=${decoded.id} tenant=${row.tenant_name}`)
+      return res.status(403).json({
+        error: '소속 회원사가 비활성 상태입니다. 담당자에게 문의해 주세요.',
+        code: 'tenant_inactive', tenantName: row.tenant_name || '' })
+    }
     if (isTokenRevoked(decoded, row)) {
       log.warn(`[auth] 폐기된 토큰 차단: user=${decoded.id} te=${decoded.te || 0} db=${row.token_epoch || 0}`)
       return res.status(401).json({ error: '세션이 만료되었습니다. 다시 로그인해주세요.' })
@@ -774,7 +785,7 @@ function auth(req, res, next) {
       isAdmin:    row.is_admin === true,
       tenantId:   row.tenant_id,
       tenantName: row.tenant_name,
-      memberType: row.member_type || 1,
+      memberType: row.member_type ?? 1,
       aliasSeq:   row.alias_seq || 0,
       username:   row.username || decoded.username,
     }
@@ -901,15 +912,18 @@ app.get('/api/auth/cookie', async (req, res) => {
     const { rows } = await query(
       `SELECT u.id, u.username, u.email, u.is_active, u.is_locked, u.is_approved,
               u.avatar_base64, u.alias_seq, u.is_primary, u.is_admin, u.last_login_at,
-              u.token_epoch,
-              t.id AS tenant_id, t.tenant_name, t.member_type, t.tenant_type
+              u.token_epoch, u.is_external_visible,
+              t.id AS tenant_id, t.tenant_name, t.member_type, t.tenant_type,
+              t.is_active AS tenant_active
          FROM users u JOIN tenants t ON t.id = u.tenant_id
         WHERE u.id = $1 AND u.is_active = TRUE LIMIT 1`, [decoded.id]
     )
     if (!rows.length) return res.status(401).json({ error: '사용자 없음' })
     const user = rows[0]
+    // [NEW 2026-09-13] 소속 회원사 비활성 → 세션 복원 거부
+    if (user.tenant_active === false) return respondTenantInactive(res, user.tenant_name)
     const aliasSeq   = user.alias_seq  || 0
-    const memberType = user.member_type || 1
+    const memberType = user.member_type ?? 1
     const dispName   = userDisplayName(user.username, aliasSeq)
     const newToken   = jwt.sign(
       { id: user.id, username: user.username, displayName: dispName,
@@ -940,23 +954,335 @@ app.get('/api/auth/cookie', async (req, res) => {
   }
 })
 
+// ══════════════════════════════════════════════════════════════
+//  ERP 연동 공통 — [NEW 2026-09-13]
+//  SSO(token) 경로와 로그인 화면 경로가 같은 로직을 쓰도록 추출한다.
+//    · SSO      : tmp_token.token_person_id → getasseterpuserbyid(person_id)
+//    · 로그인화면 : 입력 email               → getasseterpuser(email)
+//  이후 단계(테넌트 확보 → 활성 판정 → users 동기화)는 완전히 동일하다.
+//
+//  정책:
+//   (1) 테넌트 비활성 판정은 '비밀번호 검증보다 앞'에서 수행한다.
+//       → 비활성 회원사 직원은 동기화조차 하지 않고 즉시 차단(403 tenant_inactive).
+//   (2) 비밀번호는 ERP 를 단일 진실로 본다(항상 ERP 값으로 동기화).
+//       → assetTalk 자체 비밀번호 변경은 ERP 회원에게 차단한다.
+//   (3) ERP 에 행이 없는 계정(파트너/게스트)은 정상이며, talk 단독으로 로그인한다.
+// ══════════════════════════════════════════════════════════════
+
+const ERP_USER_COLS = `SELECT emp_id                  AS emp_id,
+              company_id              AS company_id,
+              LOWER(TRIM(email_addr)) AS email,
+              pw                      AS enc_pw,
+              emp_nm                  AS emp_nm,
+              company_domain          AS company_domain,
+              company_nm              AS company_nm,
+              COALESCE(retire_yn,'N') AS retire_yn`
+
+/** ERP 1명 조회 — person_id 기준 (SSO 경로)
+ *  [CHANGE 2026-09-13] getasseterpuser(email) 3단 구조(캐시→이메일→전직원 폴백) 폐지.
+ *    tmp_token.token_person_id 가 곧 p_person_id 이므로 1콜로 끝난다.
+ *    LIMIT 1 필수 — getasseterpuserbyid 에는 겸직 제외가 없어 다중행 가능. */
+async function fetchErpUserById(erpClient, personId) {
+  const { rows } = await erpClient.query(
+    `${ERP_USER_COLS} FROM public.getasseterpuserbyid($1) LIMIT 1`, [personId]
+  )
+  return rows[0] || null
+}
+
+/** ERP 1명 조회 — 이메일 기준 (로그인 화면 경로)
+ *  ※ getasseterpuser 는 본래 ILIKE 매칭이라 '%' 등 와일드카드가 그대로 해석된다.
+ *    ERP 함수를 등가비교(LOWER(...)=LOWER(...))로 교체하는 것이 전제이며,
+ *    여기서도 방어적으로 이메일 형식을 검증한 값만 넘긴다. */
+async function fetchErpUserByEmail(erpClient, email) {
+  const { rows } = await erpClient.query(
+    `${ERP_USER_COLS} FROM public.getasseterpuser($1) LIMIT 1`, [email]
+  )
+  return rows[0] || null
+}
+
+/** ERP 암호 1건만 복호화 (전 직원 복호화 회피) */
+async function decryptErpPw(erpClient, encPw) {
+  if (!encPw) return null
+  try {
+    const { rows } = await erpClient.query(
+      `SELECT public.to_decrypts($1) AS plain_pw`, [encPw]
+    )
+    return rows[0]?.plain_pw || null
+  } catch (e) {
+    log.warn(`[erp] pw 복호화 실패: ${e.message}`)
+    return null
+  }
+}
+
+/** 이메일 형식 검증 — ERP 함수에 넘기기 전 방어선
+ *  [FIX 2026-09-13] '%' 와 '\\' 만 거부한다.
+ *    · getasseterpuser 는 ERP 제공 함수라 assetTalk 이 고칠 수 없다. 등가비교로
+ *      바뀌기 전까지는 ILIKE 이므로 '%' 가 그대로 패턴으로 해석된다.
+ *    · 이스케이프(\\%)로 막지 않는 이유: ERP 가 등가비교로 전환하면 이스케이프된
+ *      문자열이 도리어 매칭되지 않는다. 거부 방식은 양쪽 모두에서 동일하게 동작한다.
+ *    · '_' 는 정상 이메일(user_name@...)에 흔히 쓰이므로 허용한다. ILIKE 에서
+ *      한 글자 와일드카드로 해석되더라도 전체 길이가 같아야 하므로 영향이 없다.
+ *    검증 탈락 시 ERP 조회만 건너뛰고 talk 단독 로그인으로 진행한다. */
+const EMAIL_RE = /^[^\s@%\\]+@[^\s@%\\]+\.[^\s@%\\]+$/
+function isPlainEmail(email) { return EMAIL_RE.test(email || '') }
+
+/**
+ * ERP company_domain → talk tenants 확보 + 활성 판정.
+ *   반환: { uuid, active, name }
+ *   · active=false 면 호출부는 동기화 없이 즉시 403 으로 끊는다.
+ *   · [FIX 2026-09-13] 기존 UPSERT 는 ON CONFLICT 에서 is_active=true 로 되돌려,
+ *     관리자가 '비활성' 으로 바꿔도 해당 회사 직원이 한 번 접속하면 복구되었다.
+ *     이제 기존 테넌트의 is_active / is_external_visible 은 절대 건드리지 않는다.
+ */
+async function ensureTenantForErp(tenantKey, companyNm) {
+  if (!tenantKey) return { uuid: null, active: true, name: null }
+
+  const { rows: ex } = await query(
+    `SELECT id, tenant_name, is_active FROM tenants WHERE tenant_id=$1 LIMIT 1`, [tenantKey]
+  )
+
+  if (ex.length) {
+    if (ex[0].is_active === false) {
+      return { uuid: ex[0].id, active: false, name: ex[0].tenant_name }
+    }
+    // 이름/유형만 갱신 (관리자 설정 존중)
+    if (companyNm && ex[0].tenant_name !== companyNm) {
+      const { rows: dup } = await query(
+        `SELECT tenant_id FROM tenants WHERE tenant_name=$1 AND tenant_id!=$2 LIMIT 1`,
+        [companyNm, tenantKey]
+      )
+      const safeName = dup.length ? `${companyNm} (${tenantKey})` : companyNm
+      await query(
+        `UPDATE tenants SET tenant_name=$1, tenant_type=1 WHERE tenant_id=$2`,
+        [safeName, tenantKey]
+      )
+      return { uuid: ex[0].id, active: true, name: safeName }
+    }
+    return { uuid: ex[0].id, active: true, name: ex[0].tenant_name }
+  }
+
+  // 신규 테넌트 — [POLICY 2026-09-17] 초기값 활성(TRUE) + 외부공개(FALSE).
+  //   외부공개는 관리자가 회원사 설정에서 직접 켠다. 배치(erp-sync/sync.js)와 동일 규칙.
+  const { rows: dup } = await query(
+    `SELECT tenant_id FROM tenants WHERE tenant_name=$1 LIMIT 1`, [companyNm]
+  )
+  const safeName = dup.length ? `${companyNm} (${tenantKey})` : companyNm
+  const { rows: ins } = await query(
+    `INSERT INTO tenants (tenant_id, tenant_name, is_active, tenant_type, is_external_visible)
+     VALUES ($1,$2,TRUE,1,FALSE)
+     ON CONFLICT (tenant_id) DO UPDATE SET tenant_name=EXCLUDED.tenant_name
+     RETURNING id`,
+    [tenantKey, safeName]
+  )
+  return { uuid: ins[0]?.id || null, active: true, name: safeName }
+}
+
+/**
+ * ERP 1건 → talk users 반영 (신규 등록 / 기존 갱신).
+ *   반환: users.id (동기화 불가 시 null)
+ *   [POLICY 가] 비밀번호는 항상 ERP 최신 값으로 동기화한다.
+ */
+async function syncErpUserToTalk({ erpRow, plainPw, tenantUUID, email }) {
+  if (!tenantUUID) return null
+  const BCRYPT_ROUNDS = parseInt(process.env.BCRYPT_ROUNDS || '10')
+  const { emp_nm, retire_yn } = erpRow
+  const empId = erpRow.emp_id
+  const isRetired = (retire_yn || '').trim().toUpperCase() === 'Y'
+
+  // erp_emp_id 우선 매칭 → 없으면 이메일 폴백
+  let exUser = null
+  {
+    const { rows } = await query(
+      `SELECT u.id, u.username, u.email, u.password, u.is_active, u.tenant_id, u.erp_emp_id
+         FROM users u WHERE u.erp_emp_id=$1 LIMIT 1`, [String(empId)]
+    )
+    exUser = rows[0] || null
+  }
+  if (!exUser) {
+    const { rows } = await query(
+      `SELECT u.id, u.username, u.email, u.password, u.is_active, u.tenant_id, u.erp_emp_id
+         FROM users u WHERE LOWER(u.email)=LOWER($1) LIMIT 1`, [email]
+    )
+    exUser = rows[0] || null
+  }
+
+  let userId = null
+
+  if (!exUser) {
+    if (!plainPw) return null           // 신규는 비밀번호 없이 만들 수 없다
+    const pwHash = await bcrypt.hash(plainPw, BCRYPT_ROUNDS)
+    const { rows: inserted } = await query(
+      // [POLICY 2026-07-20] 초기 데이터 생성 시 개인(사용자)=비공개(FALSE).
+      `INSERT INTO users (tenant_id, username, email, password, is_active, is_locked,
+                          is_approved, approved_at, alias_seq, erp_emp_id, is_external_visible)
+       VALUES ($1,$2,$3,$4,$5,false,true,NOW(),0,$6,FALSE)
+       ON CONFLICT (email) DO UPDATE SET
+         tenant_id=EXCLUDED.tenant_id, username=EXCLUDED.username,
+         password=EXCLUDED.password,
+         -- [POLICY 2026-09-17] 활성은 단방향 — 퇴사면 내리고 재직이어도 되살리지 않는다.
+         is_active=CASE WHEN EXCLUDED.is_active = FALSE THEN FALSE ELSE users.is_active END,
+         erp_emp_id=EXCLUDED.erp_emp_id
+       RETURNING id`,
+      [tenantUUID, emp_nm || email, email, pwHash, !isRetired, String(empId)]
+    )
+    userId = inserted[0]?.id || null
+    log.info(`[erp-sync] 자동 등록: email=${email} empId=${empId} userId=${userId}`)
+  } else {
+    const updates = [], params = []
+    let pi = 1
+    if (emp_nm && exUser.username !== emp_nm) { updates.push(`username=$${pi++}`); params.push(emp_nm) }
+    if (exUser.tenant_id !== tenantUUID)      { updates.push(`tenant_id=$${pi++}`); params.push(tenantUUID) }
+    // [POLICY 2026-09-17] 활성 단방향 — 퇴사자만 비활성화, 자동 재활성화 없음.
+    //   [경고] 로그인 시점 동기화라 여기서 되살리면 배치를 고쳐도 소용이 없다.
+    if (isRetired && exUser.is_active !== false) { updates.push(`is_active=$${pi++}`); params.push(false) }
+    // [POLICY 가] PW 는 항상 ERP 최신 값으로 동기화
+    if (plainPw) {
+      const same = await bcrypt.compare(plainPw, exUser.password)
+      if (!same) {
+        const pwHash = await bcrypt.hash(plainPw, BCRYPT_ROUNDS)
+        updates.push(`password=$${pi++}`); params.push(pwHash)
+      }
+    }
+    if (!exUser.erp_emp_id)      { updates.push(`erp_emp_id=$${pi++}`); params.push(String(empId)) }
+    if (exUser.email !== email)  { updates.push(`email=$${pi++}`);      params.push(email) }
+    if (updates.length > 0) {
+      params.push(exUser.id)
+      await query(`UPDATE users SET ${updates.join(',')} WHERE id=$${pi}`, params)
+      log.info(`[erp-sync] 자동 갱신: email=${email} 변경=${updates.join(',')}`)
+      invalidateAuthCache(exUser.id)
+    }
+    userId = exUser.id
+  }
+
+  // erp_users 매핑 갱신 — 응답 비차단(fire-and-forget)
+  if (userId) {
+    query(
+      `INSERT INTO erp_users (emp_id, company_id, company_domain, email_addr, emp_nm,
+                              company_nm, retire_yn, user_id, synced_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NOW())
+       ON CONFLICT (emp_id) DO UPDATE SET
+         company_domain=EXCLUDED.company_domain, email_addr=EXCLUDED.email_addr,
+         emp_nm=EXCLUDED.emp_nm, company_nm=EXCLUDED.company_nm,
+         retire_yn=EXCLUDED.retire_yn, user_id=EXCLUDED.user_id, synced_at=NOW()`,
+      [String(empId), null, (erpRow.company_domain || '').trim().toUpperCase(), email,
+       emp_nm, erpRow.company_nm, isRetired ? 'Y' : 'N', userId]
+    ).catch(e => log.warn(`[erp-sync] erp_users 갱신 실패 (무시): ${e.message}`))
+  }
+
+  return userId
+}
+
+/** 신규/갱신 사용자 정보를 온라인 멤버에게 broadcast — 응답 비차단 */
+function broadcastErpUserUpdated(userId) {
+  if (!userId) return
+  void (async () => {
+    try {
+      const { rows } = await query(
+        `SELECT u.id, u.username, u.email, u.avatar_base64,
+                u.alias_seq, t.member_type, t.id AS tenant_id, t.tenant_name,
+                (t.tenant_type=1) AS is_erp_member, u.is_external_visible
+           FROM users u JOIN tenants t ON t.id = u.tenant_id
+          WHERE u.id = $1 LIMIT 1`, [userId]
+      )
+      if (!rows.length) return
+      const bu = rows[0]
+      const userPayload = {
+        type: 'user_updated',
+        user: {
+          id: bu.id, username: bu.username,
+          displayName: userDisplayName(bu.username, bu.alias_seq || 0),
+          email: bu.email, avatarUrl: bu.avatar_base64 || null,
+          tenantId: bu.tenant_id, tenantName: bu.tenant_name,
+          isErpMember: bu.is_erp_member === true,
+          aliasSeq: bu.alias_seq || 0, memberType: bu.member_type ?? 1,
+        }
+      }
+      broadcastToTenant(bu.tenant_id, userPayload, userId)
+      await broadcastToEligibleTenants(
+        bu.tenant_id, bu.member_type ?? 1, bu.is_external_visible === true,
+        userPayload, userId
+      )
+    } catch (e) {
+      log.warn(`[erp-sync] user_updated broadcast 실패 (무시): ${e.message}`)
+    }
+  })()
+}
+
+/** 테넌트 비활성 응답 — 로그인/SSO/미들웨어 공통 규약
+ *  401 이 아니라 403 이어야 한다. 401 이면 클라이언트 인터셉터가 토큰을 지우고
+ *  /login 으로 보내 재로그인 루프가 된다. */
+function respondTenantInactive(res, tenantName) {
+  return res.status(403).json({
+    error: '소속 회원사가 비활성 상태입니다. 담당자에게 문의해 주세요.',
+    code: 'tenant_inactive',
+    tenantName: tenantName || '',
+  })
+}
+
 // POST /api/login
+// [CHANGE 2026-09-13] ERP 연동 절차 편입 + 테넌트 비활성 차단.
+//   흐름: 이메일 검증 → getasseterpuser(email) 1건 조회 → 테넌트 확보·활성 판정
+//         → (비활성) 403 tenant_inactive  ★ 비밀번호 검증 전에 차단
+//         → users 동기화(pw 포함) → 계정 상태 검사 → bcrypt → JWT
+//   · ERP 에 행이 없는 계정(파트너/게스트)은 정상이며 talk 단독으로 진행한다.
+//   · ERP DB 장애 시에도 로그인은 계속되어야 한다. 여기서 503 을 내면
+//     ERP 점검 중 비ERP 회원사까지 전부 막힌다. (SSO 는 대체 수단이 없어 503 유지)
 app.post('/api/login', async (req, res) => {
   // [FIX 2026-04-30 v24] 이메일 대소문자 무시
   const email = normalizeEmail(req.body.email);
   const { password } = req.body;
   if (!email || !password) return res.status(400).json({ error:'이메일과 비밀번호를 입력하세요' });
   try {
+    // ── 1. ERP 선조회 + 동기화 (1명) ─────────────────────────────
+    let blockedTenantName = null
+    if (erpSsoPool && isPlainEmail(email)) {
+      let erpClient
+      try {
+        erpClient = await erpSsoPool.connect()
+        const erpRow = await fetchErpUserByEmail(erpClient, email)
+        if (erpRow && erpRow.email) {
+          const tenantKey = (erpRow.company_domain || '').trim().toUpperCase()
+          const tenant    = await ensureTenantForErp(tenantKey, erpRow.company_nm)
+          if (!tenant.active) {
+            // ★ 동기화도 비밀번호 검증도 하지 않고 차단
+            blockedTenantName = tenant.name || erpRow.company_nm
+          } else {
+            const plainPw  = await decryptErpPw(erpClient, erpRow.enc_pw)
+            const erpEmail = normalizeEmail(erpRow.email)
+            const userId   = await syncErpUserToTalk({
+              erpRow, plainPw, tenantUUID: tenant.uuid, email: erpEmail
+            })
+            if (userId) broadcastErpUserUpdated(userId)
+          }
+        }
+      } catch (erpErr) {
+        // ERP 조회 실패 → 경고만 남기고 talk 단독으로 진행
+        log.warn(`[login] ERP 연동 건너뜀 (로그인은 계속): ${erpErr.message}`)
+      } finally {
+        erpClient?.release()
+      }
+    }
+    if (blockedTenantName) return respondTenantInactive(res, blockedTenantName)
+
+    // ── 2. talk 계정 조회 ────────────────────────────────────────
+    // [FIX 2026-09-13] is_approved / last_login_at / is_external_visible 누락 보완.
+    //   아래에서 사용하는데 SELECT 에 없어 각각 '승인 대기 계정이 통과',
+    //   '30분 자동 잠금 해제 미동작', '외부공개 항상 true' 로 동작하고 있었다.
     const { rows } = await query(
       `SELECT u.id, u.username, u.email, u.password, u.is_active, u.is_locked, u.login_fail_count,
-              u.avatar_base64, u.alias_seq, u.is_primary,
-              u.is_admin, u.token_epoch,
+              u.avatar_base64, u.alias_seq, u.is_primary, u.is_approved, u.is_external_visible,
+              u.last_login_at, u.is_admin, u.token_epoch,
               t.id AS tenant_id, t.tenant_name, t.member_type, t.tenant_type,
+              t.is_active AS tenant_active,
               (t.tenant_type = 1) AS is_erp_member
        FROM users u JOIN tenants t ON t.id = u.tenant_id WHERE u.email = $1`, [email]
     );
     const user = rows[0];
     if (!user) return res.status(401).json({ error:'이메일 또는 비밀번호가 올바르지 않습니다' });
+
+    // ★ 테넌트 비활성 — 비밀번호 검증 전 차단 (비ERP 회원사 포함)
+    if (user.tenant_active === false) return respondTenantInactive(res, user.tenant_name);
+
     // 로그인 가능 조건: is_active=true AND is_locked=false AND is_approved=true
     if (user.is_active === false) return res.status(403).json({ error: '비활성화된 계정입니다. 관리자 승인 후 로그인 가능합니다.' });
     // [Fix] 잠금 후 30분 경과 시 자동 해제
@@ -993,10 +1319,7 @@ app.post('/api/login', async (req, res) => {
     }
 
     // [FIX 배지] 이전 last_login_at 보존 → WS missed_notifications에서 사용
-    const { rows: prevRows } = await query(
-      `SELECT last_login_at FROM users WHERE id=$1`, [user.id]
-    ).catch(() => ({ rows: [] }))
-    const prevLoginAt = prevRows[0]?.last_login_at || null
+    const prevLoginAt = user.last_login_at || null
     // [FIX 배지] prev_login_at에 이전 로그인 시각 보존 → 로그아웃 중 메시지 정확한 기준
     await query(
       `UPDATE users SET login_fail_count=0, prev_login_at=last_login_at, last_login_at=NOW() WHERE id=$1`,
@@ -1006,7 +1329,7 @@ app.post('/api/login', async (req, res) => {
       query(`UPDATE users SET login_fail_count=0, last_login_at=NOW() WHERE id=$1`, [user.id])
     );
     const aliasSeq   = user.alias_seq   || 0;
-    const memberType = user.member_type || 1;
+    const memberType = user.member_type ?? 1;
     const dispName   = userDisplayName(user.username, aliasSeq);
     const isPrimary = user.is_primary === true
     const token = jwt.sign(
@@ -1048,12 +1371,17 @@ app.post('/api/login', async (req, res) => {
 // 흐름:
 //   1. ERP 가 tmp_token 발급 → login_launcher.html?token=xxx
 //   2. 브라우저 → POST /api/sso/login { token }
-//   3. ERP DB(kfiamdb): tmp_token → emp_id → email + to_decrypts(pw)
-//   4. talk users 조회 → bcrypt.compare → JWT 발급
+//   3. ERP DB(kfiamdb): tmp_token.token_person_id → getasseterpuserbyid(person_id)
+//   4. 테넌트 확보·활성 판정 → users 동기화 → JWT 발급
 // 보안:
 //   - tmp_token 1회용: 조회 즉시 DELETE
-//   - 만료 시간 5분 체크
+//   - 만료 시간 5분 체크 (DB 에서 계산 — 아래 주석 참조)
 //   - rate limit: authLimiter 적용
+// [CHANGE 2026-09-13]
+//   · getasseterpuser 3단 구조(erp_users 캐시 → 이메일 → 전직원 폴백) 폐지.
+//     token_person_id 가 곧 p_person_id 이므로 getasseterpuserbyid 1콜로 끝난다.
+//   · 테넌트 비활성 차단을 비밀번호 검증보다 앞에 둔다(403 tenant_inactive).
+//   · 동기화 로직은 로그인 화면 경로와 공유한다(syncErpUserToTalk).
 // ════════════════════════════════════════════════════════════
 app.use('/api/sso/login', authLimiter)
 app.post('/api/sso/login', async (req, res) => {
@@ -1071,293 +1399,110 @@ app.post('/api/sso/login', async (req, res) => {
     _tConn = Date.now()
 
     // 1. tmp_token 조회 (1회용 삭제)
+    //   [FIX 2026-09-13] 만료 판정을 DB 에서 계산한다.
+    //     token_date 는 timestamp without time zone 이라 Node 가 받으면 컨테이너 TZ 로
+    //     해석된다. ERP DB 서버와 talk 컨테이너의 TZ 가 어긋나면 토큰이 항상 만료로
+    //     뜨거나 반대로 영구 유효가 된다. NOW() - token_date 는 같은 세션 기준이라 안전.
     const { rows: tokenRows } = await erpClient.query(
-      `SELECT token_person_id, token_date FROM tmp_token WHERE token_value = $1 LIMIT 1`,
+      `SELECT token_person_id, token_company_id,
+              EXTRACT(EPOCH FROM (NOW() - token_date)) AS age_sec
+         FROM tmp_token WHERE token_value = $1 LIMIT 1`,
       [token]
     )
     if (!tokenRows.length) {
-      log.warn('[sso] 유효하지 않은 토큰:', token.substring(0, 12) + '...')
-      return res.status(401).json({ error: '유효하지 않은 SSO 토큰입니다' })
+      log.warn('[sso] 유효하지 않은 토큰:', String(token).substring(0, 12) + '...')
+      return res.status(401).json({ error: '유효하지 않은 SSO 토큰입니다', code: 'token_invalid' })
     }
 
-    // 만료 체크 5분
-    const tokenAge = (Date.now() - new Date(tokenRows[0].token_date).getTime()) / 1000
+    // 만료 체크 5분 (조회 성공 시점에 무조건 소진)
     await erpClient.query('DELETE FROM tmp_token WHERE token_value = $1', [token])
+    const tokenAge = Number(tokenRows[0].age_sec || 0)
     if (tokenAge > 300) {
       log.warn(`[sso] 토큰 만료: ${Math.floor(tokenAge)}초 경과`)
-      return res.status(401).json({ error: 'SSO 토큰이 만료되었습니다. 다시 로그인해 주세요.' })
+      return res.status(401).json({
+        error: 'SSO 토큰이 만료되었습니다. ERP에서 다시 로그인해 주세요.', code: 'token_expired' })
     }
 
     const empId = tokenRows[0].token_person_id
     _tToken = Date.now()
 
-    // 2. ERP 사용자 정보 조회 — [PERF 2026-07-03] 방법1(복호화 분리).
-    //   기존: getasseterpuser() 결과에 to_decrypts(pw) 를 걸어 전 직원 복호화가 유발되며 ~15초 소요.
-    //   개선: (1) emp_id 로 1건만 복호화 없이 조회 → (2) 그 1건의 pw 만 to_decrypts.
-    // [PERF 2026-07-06] launcher 로그인 지연 개선.
-    //   getasseterpuser() 는 인자 없이 호출 시 전 직원을 평가한 뒤 SQL 이 emp_id 로 거르는
-    //   구조라 느리다. 이메일을 알면 getasseterpuser(email) 로 함수 내부에서 1건만 필터 → 빠름.
-    //   emp_id→email 은 로컬 erp_users 캐시(talk DB)에서 우선 조회, 없으면 emp_id 필터로 폴백.
-    const _erpCols = `SELECT LOWER(TRIM(email_addr)) AS email,
-              pw                      AS enc_pw,
-              emp_nm                  AS emp_nm,
-              company_domain          AS company_domain,
-              company_nm              AS company_nm,
-              COALESCE(retire_yn,'N') AS retire_yn`
-    let _cachedEmail = null
-    try {
-      const { rows: _ce } = await query(
-        `SELECT email_addr FROM erp_users WHERE emp_id = $1 LIMIT 1`, [String(empId)]
-      )
-      _cachedEmail = _ce[0]?.email_addr ? normalizeEmail(_ce[0].email_addr) : null
-    } catch (_) { /* 캐시 없음 → 폴백 */ }
-
-    let erpRows = []
-    if (_cachedEmail) {
-      // 빠른 경로: 이메일로 함수 내부 필터(1건). emp_id 로 한 번 더 확인(이메일 재배정 방어).
-      const _r = await erpClient.query(
-        `${_erpCols} FROM public.getasseterpuser($1) WHERE emp_id = $2 LIMIT 1`,
-        [_cachedEmail, empId]
-      )
-      erpRows = _r.rows
-    }
-    if (!erpRows.length) {
-      // 폴백(신규/미캐시/이메일 변경): emp_id 필터 — 느리지만 정확. 이후 erp_users 갱신으로 다음부터 빠른 경로.
-      const _r = await erpClient.query(
-        `${_erpCols} FROM public.getasseterpuser(NULL) WHERE emp_id = $1 LIMIT 1`,
-        [empId]
-      )
-      erpRows = _r.rows
-    }
-    if (!erpRows.length || !erpRows[0].email || !erpRows[0].enc_pw) {
+    // 2. ERP 사용자 1건 조회 — person_id 기준 1콜
+    const erpRow = await fetchErpUserById(erpClient, empId)
+    if (!erpRow || !erpRow.email) {
       log.warn(`[sso] ERP 사용자 정보 없음: empId=${empId}`)
-      return res.status(401).json({ error: 'ERP 사용자 정보를 찾을 수 없습니다' })
+      return res.status(401).json({
+        error: 'ERP 사용자 정보를 찾을 수 없습니다', code: 'erp_user_not_found' })
     }
-    // 그 1건의 pw 만 복호화 (전 직원 복호화 회피)
-    let plain_pw = null
-    try {
-      const { rows: decRows } = await erpClient.query(
-        `SELECT public.to_decrypts($1) AS plain_pw`, [erpRows[0].enc_pw]
-      )
-      plain_pw = decRows[0]?.plain_pw || null
-    } catch (e) {
-      log.warn(`[sso] pw 복호화 실패: ${e.message}`)
+    // 토큰 발급 시점의 소속과 현재 소속이 다르면 기록만 남긴다(인사이동 직후 등)
+    if (tokenRows[0].token_company_id != null && erpRow.company_id != null &&
+        String(tokenRows[0].token_company_id) !== String(erpRow.company_id)) {
+      log.warn(`[sso] 토큰/ERP 회사 불일치(진행): token=${tokenRows[0].token_company_id} erp=${erpRow.company_id}`)
     }
-    if (!plain_pw) {
-      log.warn(`[sso] ERP PW 복호화 실패/결과없음: empId=${empId}`)
-      return res.status(401).json({ error: 'ERP 사용자 정보를 찾을 수 없습니다' })
-    }
-    const { email: rawEmail, emp_nm, company_domain, company_nm, retire_yn } = erpRows[0]
-    // [FIX 2026-04-30 v24] ERP 에서 받은 이메일도 lowercase 정규화 — 대소문자 변형으로 인한 중복 INSERT 방지
-    const email = normalizeEmail(rawEmail)
-    const isRetired = retire_yn.trim().toUpperCase() === 'Y'
-    const tenantKey = (company_domain || '').trim().toUpperCase()
+
+    const email     = normalizeEmail(erpRow.email)
+    const tenantKey = (erpRow.company_domain || '').trim().toUpperCase()
     _tErp = Date.now()
 
-    // ── [SSO 자동 동기화] ERP → users/tenants INSERT/UPDATE ──────────────
-    // erp-sync 배치 주기를 기다리지 않고 로그인 시점에 즉시 반영
+    // 3. 테넌트 확보 + 활성 판정 — ★ 비밀번호 검증 전 차단
+    const tenant = await ensureTenantForErp(tenantKey, erpRow.company_nm)
+    if (!tenant.active) {
+      log.info(`[sso] 비활성 회원사 차단: tenant=${tenantKey} empId=${empId}`)
+      return respondTenantInactive(res, tenant.name || erpRow.company_nm)
+    }
+
+    // 4. 비밀번호 복호화 (해당 1건만) + users 동기화
+    const plainPw = await decryptErpPw(erpClient, erpRow.enc_pw)
+    if (!plainPw) {
+      log.warn(`[sso] ERP PW 복호화 실패/결과없음: empId=${empId}`)
+      return res.status(401).json({
+        error: 'ERP 사용자 정보를 찾을 수 없습니다', code: 'erp_pw_failed' })
+    }
     let autoSyncUserId = null
     try {
-      const BCRYPT_ROUNDS = parseInt(process.env.BCRYPT_ROUNDS || '10')
-
-      // 2-1. tenants UPSERT (회사 정보)
-      if (tenantKey) {
-        const { rows: nameCheck } = await query(
-          `SELECT tenant_id FROM tenants WHERE tenant_name=$1 AND tenant_id!=$2 LIMIT 1`,
-          [company_nm, tenantKey]
-        )
-        const safeName = nameCheck.length > 0 ? `${company_nm} (${tenantKey})` : company_nm
-        await query(
-          // [POLICY 2026-07-20] 초기 데이터 생성 시 테넌트=외부공개(TRUE).
-          //   기존 테넌트는 관리자 설정을 존중해 DO UPDATE 에서 건드리지 않음.
-          `INSERT INTO tenants (tenant_id, tenant_name, is_active, tenant_type, is_external_visible)
-           VALUES ($1, $2, true, 1, TRUE)
-           ON CONFLICT (tenant_id) DO UPDATE
-             SET tenant_name=EXCLUDED.tenant_name, is_active=true, tenant_type=1`,
-          [tenantKey, safeName]
-        )
-      }
-
-      // 2-2. tenant UUID 조회
-      const { rows: tRows } = await query(
-        `SELECT id FROM tenants WHERE tenant_id=$1 LIMIT 1`, [tenantKey]
-      )
-      const tenantUUID = tRows[0]?.id || null
-
-      // 2-3. users 조회 — [FIX 2026-04-30 v25] erp_emp_id 우선 매칭, 없으면 이메일 폴백
-      let exUser = null
-      {
-        const { rows } = await query(
-          `SELECT u.id, u.username, u.email, u.password, u.is_active, u.tenant_id, u.erp_emp_id
-             FROM users u WHERE u.erp_emp_id=$1 LIMIT 1`, [String(empId)]
-        )
-        exUser = rows[0] || null
-      }
-      if (!exUser) {
-        const { rows } = await query(
-          `SELECT u.id, u.username, u.email, u.password, u.is_active, u.tenant_id, u.erp_emp_id
-             FROM users u WHERE LOWER(u.email)=LOWER($1) LIMIT 1`, [email]
-        )
-        exUser = rows[0] || null
-      }
-
-      if (!exUser && tenantUUID) {
-        // 신규 등록: erp-sync와 동일 로직
-        // [FIX 2026-04-30 v25] erp_emp_id 컬럼 함께 저장 — 이후 동기화/SSO 매칭에서 1순위 키
-        const pwHash = await bcrypt.hash(plain_pw, BCRYPT_ROUNDS)
-        const { rows: inserted } = await query(
-          // [POLICY 2026-07-20] 초기 데이터 생성 시 개인(사용자)=비공개(FALSE).
-          //   기존 계정은 DO UPDATE 에서 is_external_visible 을 갱신하지 않음.
-          `INSERT INTO users (tenant_id, username, email, password, is_active, is_locked,
-                              is_approved, approved_at, alias_seq, erp_emp_id, is_external_visible)
-           VALUES ($1,$2,$3,$4,$5,false,true,NOW(),0,$6,FALSE)
-           ON CONFLICT (email) DO UPDATE SET
-             tenant_id=EXCLUDED.tenant_id, username=EXCLUDED.username,
-             password=EXCLUDED.password, is_active=EXCLUDED.is_active,
-             erp_emp_id=EXCLUDED.erp_emp_id
-           RETURNING id`,
-          [tenantUUID, emp_nm || email, email, pwHash, !isRetired, String(empId)]
-        )
-        autoSyncUserId = inserted[0]?.id
-        log.info(`[sso] 자동 등록: email=${email} empId=${empId} userId=${autoSyncUserId}`)
-      } else if (exUser && tenantUUID) {
-        // 기존 계정 업데이트: 이름/테넌트/비밀번호/활성 상태 갱신
-        const updates = [], params = []
-        let pi = 1
-        if (exUser.username !== emp_nm && emp_nm) {
-          updates.push(`username=$${pi++}`); params.push(emp_nm)
-        }
-        if (exUser.tenant_id !== tenantUUID) {
-          updates.push(`tenant_id=$${pi++}`); params.push(tenantUUID)
-        }
-        if (exUser.is_active !== !isRetired) {
-          updates.push(`is_active=$${pi++}`); params.push(!isRetired)
-        }
-        // PW 항상 ERP 최신 값으로 갱신 (SSO 로그인 시 동기화 보장)
-        const same = await bcrypt.compare(plain_pw, exUser.password)
-        if (!same) {
-          const pwHash = await bcrypt.hash(plain_pw, BCRYPT_ROUNDS)
-          updates.push(`password=$${pi++}`); params.push(pwHash)
-        }
-        // [FIX 2026-04-30 v25] 이메일 매칭으로 찾았는데 erp_emp_id 가 비어있으면 백필
-        if (!exUser.erp_emp_id) {
-          updates.push(`erp_emp_id=$${pi++}`); params.push(String(empId))
-        }
-        // [FIX 2026-04-30 v25] 이메일이 ERP 최신값과 다르면 갱신 (이메일 변경 추적)
-        if (exUser.email !== email) {
-          updates.push(`email=$${pi++}`); params.push(email)
-        }
-        if (updates.length > 0) {
-          params.push(exUser.id)
-          await query(`UPDATE users SET ${updates.join(',')} WHERE id=$${pi}`, params)
-          log.info(`[sso] 자동 갱신: email=${email} 변경=${updates.join(',')}`)
-        }
-        autoSyncUserId = exUser.id
-      }
-
-      // 2-4. erp_users 매핑 갱신 — [PERF 2026-07-03] 응답 비차단(fire-and-forget). 인증/응답과 무관한 매핑.
-      //   [FIX 2026-07-03] 충돌 키를 emp_id(PK) 로 정정. 기존 ON CONFLICT (emp_no) 는 emp_no 에
-      //   UNIQUE 제약이 없어(사번은 회사간 중복 가능) 매번 실패했다. empId 는 emp_id(PK, 전역고유) 값.
-      if (autoSyncUserId) {
-        query(
-          `INSERT INTO erp_users (emp_id, company_id, company_domain, email_addr, emp_nm,
-                                  company_nm, retire_yn, user_id, synced_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NOW())
-           ON CONFLICT (emp_id) DO UPDATE SET
-             company_domain=EXCLUDED.company_domain, email_addr=EXCLUDED.email_addr,
-             emp_nm=EXCLUDED.emp_nm, company_nm=EXCLUDED.company_nm,
-             retire_yn=EXCLUDED.retire_yn, user_id=EXCLUDED.user_id, synced_at=NOW()`,
-          [String(empId), null, tenantKey, email, emp_nm, company_nm,
-           isRetired ? 'Y' : 'N', autoSyncUserId]
-        ).catch(e => log.warn(`[sso] erp_users 갱신 실패 (무시): ${e.message}`))
-      }
+      autoSyncUserId = await syncErpUserToTalk({
+        erpRow, plainPw, tenantUUID: tenant.uuid, email
+      })
     } catch (syncErr) {
       log.warn(`[sso] 자동 동기화 오류 (로그인은 계속): ${syncErr.message}`)
     }
-    // ── 자동 동기화 끝 ───────────────────────────────────────────
     _tSync = Date.now()
 
-    // ── [실시간 카운트] 신규/갱신 사용자 정보를 같은 테넌트 온라인 멤버에게 broadcast ──
-    // 주소록·채팅 탭 카운트가 즉시 반영됨 (useMemo → mergeUsers 트리거)
-    // [PERF 2026-07-03] 응답 비차단(fire-and-forget) — 인증/응답과 무관한 실시간 알림. 뒤에서 조용히.
-    if (autoSyncUserId && tenantKey) {
-      void (async () => {
-      try {
-        const { rows: broadcastUserRows } = await query(
-          `SELECT u.id, u.username, u.email, u.avatar_base64,
-                  u.alias_seq, t.member_type, t.id AS tenant_id, t.tenant_name,
-                  (t.tenant_type=1) AS is_erp_member,
-                  u.is_external_visible
-             FROM users u JOIN tenants t ON t.id = u.tenant_id
-            WHERE u.id = $1 LIMIT 1`, [autoSyncUserId]
-        )
-        if (broadcastUserRows.length) {
-          const bu = broadcastUserRows[0]
-          const userPayload = {
-            type: 'user_updated',
-            user: {
-              id:          bu.id,
-              username:    bu.username,
-              displayName: userDisplayName(bu.username, bu.alias_seq || 0),
-              email:       bu.email,
-              avatarUrl:   bu.avatar_base64 || null,
-              tenantId:    bu.tenant_id,
-              tenantName:  bu.tenant_name,
-              isErpMember: bu.is_erp_member === true,
-              aliasSeq:    bu.alias_seq || 0,
-              memberType:  bu.member_type || 1,
-            }
-          }
-          // 같은 테넌트 온라인 멤버 전원에게 전송 (본인 제외)
-          broadcastToTenant(bu.tenant_id, userPayload, autoSyncUserId)
-          log.info(`[sso] user_updated broadcast (사내): userId=${autoSyncUserId} tenantId=${bu.tenant_id}`)
+    // [실시간 카운트] 주소록·채팅 탭 카운트 즉시 반영 — 응답 비차단
+    broadcastErpUserUpdated(autoSyncUserId)
 
-          // 타 테넌트 중 접근 권한 있는 온라인 멤버에게도 전송 (ERP 탭 실시간 반영)
-          const buIsExternal = bu.is_external_visible === true
-          await broadcastToEligibleTenants(
-            bu.tenant_id, bu.member_type || 1, buIsExternal,
-            userPayload, autoSyncUserId
-          )
-          log.info(`[sso] user_updated broadcast (ERP탭): userId=${autoSyncUserId} memberType=${bu.member_type}`)
-        }
-      } catch (bErr) {
-        log.warn(`[sso] user_updated broadcast 실패 (무시): ${bErr.message}`)
-      }
-      })()
-    }
-    // ── broadcast 끝 ─────────────────────────────────────────────
-
-    // 3. talk 계정 재조회 (자동 동기화 반영)
+    // 5. talk 계정 재조회 (자동 동기화 반영)
     const { rows } = await query(
       `SELECT u.id, u.username, u.email, u.password, u.is_active, u.is_locked,
               u.is_approved, u.avatar_base64, u.alias_seq, u.is_primary, u.is_admin,
-              u.last_login_at, u.token_epoch,
-              t.id AS tenant_id, t.tenant_name, t.member_type, t.tenant_type
+              u.is_external_visible, u.last_login_at, u.token_epoch,
+              t.id AS tenant_id, t.tenant_name, t.member_type, t.tenant_type,
+              t.is_active AS tenant_active
          FROM users u JOIN tenants t ON t.id = u.tenant_id
         WHERE u.email = $1 LIMIT 1`, [email]
     )
     if (!rows.length)     return res.status(401).json({ error: 'assetTalk에 등록되지 않은 ERP 계정입니다' })
     const user = rows[0]
+    if (user.tenant_active === false) return respondTenantInactive(res, user.tenant_name)
     if (!user.is_active)  return res.status(403).json({ error: '퇴직 처리된 계정입니다 (ERP retire_yn=Y)' })
     if (user.is_locked)   return res.status(403).json({ error: '잠긴 계정입니다. 관리자에게 문의하세요.' })
     if (!user.is_approved)return res.status(403).json({ error: '승인 대기 중인 계정입니다' })
     _tRefetch = Date.now()
 
-    // 4. ERP 복호화 PW로 bcrypt 비교 (자동 동기화 후 항상 일치해야 함)
-    const ok = await bcrypt.compare(plain_pw, user.password)
+    // 6. ERP 복호화 PW로 bcrypt 비교 (동기화 후 항상 일치해야 함 — 안전망)
+    const ok = await bcrypt.compare(plainPw, user.password)
     if (!ok) {
       log.warn(`[sso] PW 불일치 (자동동기화 후에도 불일치 — 암호화 키 확인 필요): email=${email}`)
       return res.status(401).json({ error: 'ERP 비밀번호가 일치하지 않습니다. 관리자에게 문의하세요.' })
     }
 
-    // 5. JWT 발급
+    // 7. JWT 발급
     await query(
       `UPDATE users SET login_fail_count=0, prev_login_at=last_login_at, last_login_at=NOW() WHERE id=$1`,
       [user.id]
     ).catch(() => query(`UPDATE users SET login_fail_count=0, last_login_at=NOW() WHERE id=$1`, [user.id]))
 
     const aliasSeq   = user.alias_seq  || 0
-    const memberType = user.member_type || 1
+    const memberType = user.member_type ?? 1
     const dispName   = userDisplayName(user.username, aliasSeq)
     const jwtToken   = jwt.sign(
       { id: user.id, username: user.username, displayName: dispName,
@@ -1687,7 +1832,7 @@ app.get('/api/users/me', auth, async (req, res) => {
     )
     if (!rows.length) return res.status(404).json({ error: '사용자 없음' })
     const u = rows[0]
-    const memberType = u.member_type || 1
+    const memberType = u.member_type ?? 1
     res.json({
       id: u.id,
       username: u.username,
@@ -1724,12 +1869,238 @@ app.put('/api/users/me/profile', auth, async (req, res) => {
   }
 })
 
+// ══════════════════════════════════════════════════════════════
+//  첨부 파일 일괄 다운로드 (ZIP) — [NEW 2026-09-13]
+//  POST /api/rooms/:roomId/files/zip  { messageIds: [uuid, ...] }
+//
+//  외부 의존성(archiver 등) 없이 ZIP 을 직접 만든다. Dockerfile / package.json
+//  변경이 필요 없고, 컨테이너 재빌드만으로 적용된다.
+//
+//  방식: 무압축(stored, method 0).
+//   · 첨부는 이미 압축된 포맷(xlsx/pptx/pdf/jpg/zip)이 대부분이라 압축 이득이 적다.
+//   · 무압축이면 전체 크기를 미리 계산할 수 있어 Content-Length 를 줄 수 있고,
+//     브라우저가 진행률을 표시한다.
+//   · deflate 를 쓰면 파일마다 압축을 끝내야 크기가 확정되므로 스트리밍이 어렵다.
+//
+//  CRC32 는 ZIP 규격상 로컬 헤더에 먼저 와야 하므로 파일을 두 번 읽는다.
+//  (1회차: CRC 계산, 2회차: 본문 전송) — 메모리에 올리지 않는다.
+// ══════════════════════════════════════════════════════════════
+
+const _CRC_TABLE = (() => {
+  const t = new Int32Array(256)
+  for (let i = 0; i < 256; i++) {
+    let c = i
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1)
+    t[i] = c
+  }
+  return t
+})()
+
+/** 파일을 스트리밍하며 CRC32 계산 (메모리 적재 없음) */
+function crc32File(filePath) {
+  return new Promise((resolve, reject) => {
+    let crc = -1
+    const rs = fs.createReadStream(filePath)
+    rs.on('data', buf => {
+      for (let i = 0; i < buf.length; i++) crc = (crc >>> 8) ^ _CRC_TABLE[(crc ^ buf[i]) & 0xFF]
+    })
+    rs.on('end',   () => resolve((crc ^ -1) >>> 0))
+    rs.on('error', reject)
+  })
+}
+
+/** DOS 형식 시각 (ZIP 규격) */
+function dosDateTime(d) {
+  const yr = Math.max(1980, d.getFullYear())
+  return {
+    time: (d.getHours() << 11) | (d.getMinutes() << 5) | (Math.floor(d.getSeconds() / 2)),
+    date: ((yr - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate(),
+  }
+}
+
+function zipLocalHeader(e) {
+  const b = Buffer.alloc(30)
+  b.writeUInt32LE(0x04034b50, 0)
+  b.writeUInt16LE(20, 4)        // version needed
+  b.writeUInt16LE(0x0800, 6)    // flags — 파일명 UTF-8
+  b.writeUInt16LE(0, 8)         // method 0 = stored
+  b.writeUInt16LE(e.time, 10)
+  b.writeUInt16LE(e.date, 12)
+  b.writeUInt32LE(e.crc, 14)
+  b.writeUInt32LE(e.size, 18)   // compressed
+  b.writeUInt32LE(e.size, 22)   // uncompressed
+  b.writeUInt16LE(e.nameBuf.length, 26)
+  b.writeUInt16LE(0, 28)        // extra
+  return Buffer.concat([b, e.nameBuf])
+}
+
+function zipCentralHeader(e) {
+  const b = Buffer.alloc(46)
+  b.writeUInt32LE(0x02014b50, 0)
+  b.writeUInt16LE(20, 4)        // version made by
+  b.writeUInt16LE(20, 6)        // version needed
+  b.writeUInt16LE(0x0800, 8)
+  b.writeUInt16LE(0, 10)
+  b.writeUInt16LE(e.time, 12)
+  b.writeUInt16LE(e.date, 14)
+  b.writeUInt32LE(e.crc, 16)
+  b.writeUInt32LE(e.size, 20)
+  b.writeUInt32LE(e.size, 24)
+  b.writeUInt16LE(e.nameBuf.length, 28)
+  b.writeUInt16LE(0, 30)        // extra
+  b.writeUInt16LE(0, 32)        // comment
+  b.writeUInt16LE(0, 34)        // disk
+  b.writeUInt16LE(0, 36)        // internal attrs
+  b.writeUInt32LE(0, 38)        // external attrs
+  b.writeUInt32LE(e.offset, 42)
+  return Buffer.concat([b, e.nameBuf])
+}
+
+function zipEndRecord(count, cdSize, cdOffset) {
+  const b = Buffer.alloc(22)
+  b.writeUInt32LE(0x06054b50, 0)
+  b.writeUInt16LE(0, 4)
+  b.writeUInt16LE(0, 6)
+  b.writeUInt16LE(count, 8)
+  b.writeUInt16LE(count, 10)
+  b.writeUInt32LE(cdSize, 12)
+  b.writeUInt32LE(cdOffset, 16)
+  b.writeUInt16LE(0, 20)
+  return b
+}
+
+/** 파일명 정리 — 경로 구분자·제어문자 제거, 중복 시 ' (n)' */
+function safeZipName(name, used) {
+  let base = String(name || 'file').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').trim() || 'file'
+  if (!used.has(base)) { used.add(base); return base }
+  const dot  = base.lastIndexOf('.')
+  const stem = dot > 0 ? base.slice(0, dot) : base
+  const ext  = dot > 0 ? base.slice(dot)    : ''
+  for (let i = 1; i < 1000; i++) {
+    const cand = `${stem} (${i})${ext}`
+    if (!used.has(cand)) { used.add(cand); return cand }
+  }
+  const fallback = `${stem}-${Date.now()}${ext}`
+  used.add(fallback); return fallback
+}
+
+const ZIP_MAX_FILES = 200
+const ZIP_MAX_BYTES = 500 * 1024 * 1024   // 500MB
+
+app.post('/api/rooms/:roomId/files/zip', auth, async (req, res) => {
+  const { roomId } = req.params
+  const ids = Array.isArray(req.body?.messageIds) ? req.body.messageIds : []
+  if (!ids.length)               return res.status(400).json({ error: 'messageIds 가 필요합니다' })
+  if (ids.length > ZIP_MAX_FILES) return res.status(400).json({ error: `한 번에 최대 ${ZIP_MAX_FILES}개까지 받을 수 있습니다` })
+
+  try {
+    // 1. 방 멤버 권한 검사
+    const mem = await query(
+      'SELECT 1 FROM room_members WHERE room_id=$1 AND user_id=$2', [roomId, req.user.id]
+    )
+    if (!mem.rows.length) return res.status(403).json({ error: '방 멤버가 아닙니다' })
+
+    // 2. 대상 메시지 조회 — 반드시 이 방의 파일 메시지만 (id 위조 방어)
+    const { rows } = await query(
+      `SELECT id, file_name, file_url, created_at
+         FROM messages
+        WHERE room_id = $1 AND id = ANY($2::uuid[])
+          AND msg_type = 'file' AND file_url IS NOT NULL
+        ORDER BY created_at ASC`,
+      [roomId, ids]
+    )
+    if (!rows.length) return res.status(404).json({ error: '받을 수 있는 파일이 없습니다' })
+
+    // 3. 실제 파일 확인 + CRC/크기 수집
+    //    file_url 예: '/talk/uploads/chat/<uuid>.ext' → CHAT_DIR 기준으로만 해석한다.
+    const used = new Set()
+    const entries = []
+    let offset = 0, totalBytes = 0
+
+    for (const r of rows) {
+      const fname = path.basename(String(r.file_url || ''))
+      if (!fname) continue
+      const full = path.join(CHAT_DIR, fname)
+      // 경로 탈출 방어 — CHAT_DIR 밖이면 건너뛴다
+      if (!full.startsWith(CHAT_DIR + path.sep)) continue
+      let st
+      try { st = await fs.promises.stat(full) } catch { continue }
+      if (!st.isFile()) continue
+
+      totalBytes += st.size
+      if (totalBytes > ZIP_MAX_BYTES) {
+        return res.status(413).json({ error: '전체 용량이 500MB를 초과합니다. 나눠서 받아 주세요.' })
+      }
+
+      const { time, date } = dosDateTime(new Date(r.created_at || Date.now()))
+      const nameBuf = Buffer.from(safeZipName(r.file_name || fname, used), 'utf8')
+      const crc     = await crc32File(full)
+      entries.push({ full, nameBuf, crc, size: st.size, time, date, offset })
+      offset += 30 + nameBuf.length + st.size
+    }
+
+    if (!entries.length) return res.status(404).json({ error: '서버에 남아 있는 파일이 없습니다' })
+
+    // 4. 전체 크기 확정 → Content-Length (브라우저 진행률 표시)
+    const cdOffset = offset
+    const cdSize   = entries.reduce((a, e) => a + 46 + e.nameBuf.length, 0)
+    const total    = cdOffset + cdSize + 22
+
+    const stamp   = new Date().toISOString().slice(0, 10).replace(/-/g, '')
+    const zipName = `attachments_${stamp}.zip`
+    res.setHeader('Content-Type', 'application/zip')
+    res.setHeader('Content-Length', String(total))
+    res.setHeader('Content-Disposition',
+      `attachment; filename="${zipName}"; filename*=UTF-8''${encodeURIComponent(zipName)}`)
+    res.setHeader('Cache-Control', 'no-store')
+
+    // 5. 스트리밍 전송
+    let aborted = false
+    res.on('close', () => { if (!res.writableEnded) aborted = true })
+
+    for (const e of entries) {
+      if (aborted) return
+      res.write(zipLocalHeader(e))
+      await new Promise((resolve, reject) => {
+        const rs = fs.createReadStream(e.full)
+        rs.on('error', reject)
+        rs.on('end', resolve)
+        rs.pipe(res, { end: false })
+      })
+    }
+    if (aborted) return
+    for (const e of entries) res.write(zipCentralHeader(e))
+    res.write(zipEndRecord(entries.length, cdSize, cdOffset))
+    res.end()
+
+    log.info(`[files/zip] room=${roomId} user=${req.user.id} files=${entries.length} bytes=${total}`)
+  } catch (e) {
+    log.error('[files/zip]', e)
+    if (!res.headersSent) res.status(500).json({ error: '서버 오류' })
+    else try { res.end() } catch {}
+  }
+})
+
 // PUT /api/users/me/password
 app.put('/api/users/me/password', auth, async (req, res) => {
   const { currentPw, newPw } = req.body;
   if (!currentPw || !newPw) return res.status(400).json({ error:'현재/새 비밀번호를 입력하세요' });
   if (newPw.length < 8) return res.status(400).json({ error:'새 비밀번호는 8자 이상이어야 합니다' });
   try {
+    // [NEW 2026-09-13] 정책: ERP 를 비밀번호 단일 진실로 둔다.
+    //   로그인/SSO 가 매번 ERP 값으로 동기화하므로, 여기서 바꿔도 다음 접속에
+    //   되돌아간다. 화면(SettingsModal)은 이미 숨기고 있으나 서버에도 가드를 둔다.
+    {
+      const { rows: erpChk } = await query(
+        `SELECT t.tenant_type FROM users u JOIN tenants t ON t.id = u.tenant_id
+          WHERE u.id = $1 LIMIT 1`, [req.user.id]
+      )
+      if (erpChk[0]?.tenant_type === 1) {
+        return res.status(403).json({
+          error: 'ERP 연동 계정은 비밀번호를 변경할 수 없습니다. ERP 시스템에서 변경해 주세요.',
+          code: 'erp_pw_readonly' })
+      }
+    }
     const { rows } = await query('SELECT password FROM users WHERE id=$1', [req.user.id]);
     if (!rows.length) return res.status(404).json({ error:'유저 없음' });
     if (!await bcrypt.compare(currentPw, rows[0].password))
@@ -1917,8 +2288,8 @@ app.get('/api/users', auth, async (req, res) => {
         email: r.email, avatarUrl: r.avatar_base64||null,
         tenantId: r.tenant_id, tenantName: r.tenant_name,
         isErpMember: (r.is_erp_member===true),
-        aliasSeq: r.alias_seq||0, memberType: r.member_type||1,
-        accountType: memberTypeToAccountType(r.member_type||1),
+        aliasSeq: r.alias_seq||0, memberType: r.member_type ?? 1,
+        accountType: memberTypeToAccountType(r.member_type ?? 1),
         // [NEW 2026-07-14] 알림 발신 전용 계정 — 클라이언트에서 대화/쪽지/차단 비활성화용
         isNotifySender: (r.is_notify_sender === true),
         is_notify_sender: (r.is_notify_sender === true),
@@ -1958,6 +2329,21 @@ app.get('/api/users', auth, async (req, res) => {
       myMemberType === 0 && _me.is_notify_sender !== true && _me.is_external_visible === true
     const sysConnectorOr = viewerSystemConnector ? 'OR (t.member_type=1)' : ''
 
+    // [NEW 2026-09-16] 협업 정책(group_access_policies)을 회원구분별로 한 번만 조회해 내려준다.
+    //   클라이언트가 대화·쪽지 버튼을 각각 비활성화하고 사유를 툴팁으로 보여주는 데 쓴다.
+    //   [경고] 정책 행이 없으면 불허가 기본값이다(canInviteContact 와 동일 규칙).
+    //          여기서 관대하게 true 를 주면 버튼은 눌리는데 서버가 거절하는 상태가 된다.
+    const policyByToType = new Map()
+    try {
+      const { rows: pols } = await query(
+        `SELECT to_type, allow_direct, allow_group, allow_note
+           FROM group_access_policies WHERE from_type=$1`,
+        [myMemberType]
+      )
+      pols.forEach(p => policyByToType.set(Number(p.to_type), p))
+    } catch (e) {
+      log.warn('[users] 정책 조회 실패:', e.message)
+    }
     // [v4 2026-06-24] 파트너 사용자 (member_type=2) 전용 처리
     //   변경: 초청 "테넌트 전체" → "실제 초대한 멤버(inviter_id)"만 조회 (엄격).
     //   변경: 같은 채팅방 멤버 OR 조건 제거 (초대자만 엄격 노출).
@@ -2015,9 +2401,20 @@ app.get('/api/users', auth, async (req, res) => {
         email:r.email, avatarUrl:r.avatar_base64||null,
         tenantId:r.tenant_id, tenantName:r.tenant_name,
         isErpMember:(r.is_erp_member===true),
-        aliasSeq:r.alias_seq||0, memberType:r.member_type||1,
-        accountType: memberTypeToAccountType(r.member_type||1),
+        aliasSeq:r.alias_seq||0, memberType:r.member_type ?? 1,
+        accountType: memberTypeToAccountType(r.member_type ?? 1),
         contactStatus: r.contact_status || null,
+        // [FIX 2026-09-17] 파트너 분기도 같은 정책 플래그를 내려준다.
+        //   [경고] 빠뜨리면 파트너 화면에서만 버튼이 활성인데 서버가 거절하는 상태가 된다.
+        ...(() => {
+          const free = Number(r.member_type) === 0 || req.user.isAdmin === true
+          const pol  = policyByToType.get(Number(r.member_type)) || null
+          return {
+            allowDirect: free ? true : (pol?.allow_direct === true),
+            allowNote:   free ? true : (pol?.allow_note   === true),
+            allowGroup:  free ? true : (pol?.allow_group  === true),
+          }
+        })(),
       })))
     }
 
@@ -2137,6 +2534,19 @@ app.get('/api/users', auth, async (req, res) => {
                           AND cr.status='accepted'
                      )
                    )
+                   -- [NEW 2026-09-16] 시스템 계정(member_type=0)은 공개여부·접근정책과 무관하게
+                   --   관계만 있으면 주소록에 남는다.
+                   --   [경고] 이 절이 없으면 group_access_policies 에 from_type→0 행이 없거나
+                   --          시스템 테넌트가 비공개일 때 추가한 관리자가 주소록에서 사라진다.
+                   OR (
+                     t.member_type=0
+                     AND EXISTS (
+                       SELECT 1 FROM contact_requests cr
+                        WHERE ((cr.from_user_id=$1 AND cr.to_user_id=u.id)
+                            OR (cr.from_user_id=u.id AND cr.to_user_id=$1))
+                          AND cr.status='accepted'
+                     )
+                   )
                  )
                ORDER BY u.username`;
         params = [req.user.id, ids, req.user.tenantId, myMemberType];
@@ -2194,6 +2604,19 @@ app.get('/api/users', auth, async (req, res) => {
                    --   accepted 관계(=초대자)에게만 노출 → 주소록>협업 자동 추가.
                    OR (
                      t.member_type=2
+                     AND EXISTS (
+                       SELECT 1 FROM contact_requests cr
+                        WHERE ((cr.from_user_id=$1 AND cr.to_user_id=u.id)
+                            OR (cr.from_user_id=u.id AND cr.to_user_id=$1))
+                          AND cr.status='accepted'
+                     )
+                   )
+                   -- [NEW 2026-09-16] 시스템 계정(member_type=0)은 공개여부·접근정책과 무관하게
+                   --   관계만 있으면 주소록에 남는다.
+                   --   [경고] 이 절이 없으면 group_access_policies 에 from_type→0 행이 없거나
+                   --          시스템 테넌트가 비공개일 때 추가한 관리자가 주소록에서 사라진다.
+                   OR (
+                     t.member_type=0
                      AND EXISTS (
                        SELECT 1 FROM contact_requests cr
                         WHERE ((cr.from_user_id=$1 AND cr.to_user_id=u.id)
@@ -2307,8 +2730,19 @@ app.get('/api/users', auth, async (req, res) => {
     }
 
     const allRows = [...rows, ...extraRows]
+
     res.json(allRows.map(r => {
       const sameTenant = r.tenant_id === req.user.tenantId
+      // 사내·시스템 계정은 정책 대상이 아니다 — 항상 허용
+      //   [FIX 2026-09-17] 내가 시스템/관리자일 때도 정책을 적용하지 않는다.
+      //     group_access_policies 에 from_type=0 행이 없어 관리자 화면에서
+      //     모든 상대의 대화·쪽지가 비활성으로 보이던 문제.
+      const _pol = policyByToType.get(Number(r.member_type)) || null
+      const _free = sameTenant || Number(r.member_type) === 0
+        || Number(myMemberType) === 0 || req.user.isAdmin === true
+      const allowDirect = _free ? true : (_pol?.allow_direct === true)
+      const allowNote   = _free ? true : (_pol?.allow_note   === true)
+      const allowGroup  = _free ? true : (_pol?.allow_group  === true)
       // [v3 2026-05-06] contactStatus:
       //   같은 테넌트     → 'self_tenant' (자동 표시)
       //   accepted        → 'accepted'    (정상 표시)
@@ -2322,8 +2756,8 @@ app.get('/api/users', auth, async (req, res) => {
         email:r.email, avatarUrl:r.avatar_base64||null,
         tenantId:r.tenant_id, tenantName:r.tenant_name,
         isErpMember:(r.is_erp_member===true),
-        aliasSeq:r.alias_seq||0, memberType:r.member_type||1,
-        accountType: memberTypeToAccountType(r.member_type||1),
+        aliasSeq:r.alias_seq||0, memberType:r.member_type ?? 1,
+        accountType: memberTypeToAccountType(r.member_type ?? 1),
         invitedByName: r.invited_by_name || null,
         invitedById:   r.invited_by_id   || null,
         contactStatus,                          // [v3 2026-05-06]
@@ -2338,7 +2772,15 @@ app.get('/api/users', auth, async (req, res) => {
         //   같은 테넌트(사내)는 제약 대상이 아니므로 항상 true 로 내린다.
         //   협업(타 테넌트/파트너) 중 비공개 전환된 회원은 false → 클라에서
         //   '외부비공개' 뱃지 + (1:1 방 없으면) 대화/쪽지 비활성 + 멤버추가 목록 제외에 사용.
-        isExternalVisible: sameTenant ? true : (r.is_external_visible !== false),
+        // [NEW 2026-09-16] 시스템 계정(member_type=0)은 테넌트·사용자가 비공개여도 항상 true.
+        //   관리자·알림 계정과의 대화는 어떤 경우에도 막지 않는다(차단도 불가).
+        //   [경고] 여기서 false 가 나가면 웹·Flutter 양쪽에서 대화/쪽지 버튼이 꺼진다.
+        //          주소록 추가 목록 노출은 별개 규칙이며 invitable 쪽에서 따로 판정한다.
+        isExternalVisible: (Number(r.member_type) === 0)
+          ? true
+          : (sameTenant ? true : (r.is_external_visible !== false)),
+        // [NEW 2026-09-16] 회원구분 간 협업 정책 — 대화/쪽지/그룹초대 개별 허용 여부
+        allowDirect, allowNote, allowGroup,
       })
     }));
   } catch (e) { log.error('[users]', e); res.status(500).json({ error:'서버 오류' }); }
@@ -3184,11 +3626,46 @@ app.post('/api/rooms/:roomId/reject', auth, async (req, res) => {
   } catch (e) { log.error('[room/reject POST]', e); res.status(500).json({ error: '서버 오류' }) }
 })
 
+// POST /api/rooms/self — 나와의 채팅방 조회/생성 (사용자당 1개, 멱등)
+//   created_by 는 소유자 식별용으로만 쓴다(is_self 방은 요청/pending 흐름에서 제외됨).
+app.post('/api/rooms/self', auth, async (req, res) => {
+  const myId = req.user.id
+  try {
+    let { rows } = await query(
+      `SELECT id FROM rooms WHERE is_self=TRUE AND created_by=$1 LIMIT 1`, [myId]
+    )
+    let roomId = rows[0]?.id
+    if (!roomId) {
+      const ins = await query(
+        `INSERT INTO rooms (name,type,scope,created_by,is_self)
+         VALUES ('나와의 채팅','direct','direct',$1,TRUE)
+         ON CONFLICT DO NOTHING RETURNING id`, [myId]
+      )
+      roomId = ins.rows[0]?.id
+      if (!roomId) {   // 동시 요청 경합 — 이미 생성됨
+        roomId = (await query(`SELECT id FROM rooms WHERE is_self=TRUE AND created_by=$1 LIMIT 1`, [myId])).rows[0]?.id
+      } else {
+        await query(`INSERT INTO room_members (room_id,user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, [roomId, myId])
+      }
+    } else {
+      // 이전에 어떤 이유로 멤버십/활성 상태가 풀렸다면 복구
+      await query(`INSERT INTO room_members (room_id,user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, [roomId, myId])
+      await query(`UPDATE rooms SET active=TRUE, status=NULL WHERE id=$1`, [roomId])
+    }
+    const { rows: full } = await query(
+      `SELECT r.*, ARRAY(SELECT rm.user_id FROM room_members rm WHERE rm.room_id=r.id) AS members
+       FROM rooms r WHERE r.id=$1`, [roomId]
+    )
+    res.json({ ...full[0], isSelf: true })
+  } catch (e) { log.error('[rooms/self]', e); res.status(500).json({ error: '서버 오류' }) }
+})
+
 // GET /api/rooms
 app.get('/api/rooms', auth, async (req, res) => {
   try {
     const { rows } = await query(
       `SELECT r.id, r.type, r.scope, r.tenant_id, r.created_by, r.created_at, r.status AS room_status,
+              r.is_self,
               r.avatar_base64,   -- [NEW 2026-07-06] 방 프로필 이미지
               ARRAY(SELECT rm2.user_id FROM room_members rm2 WHERE rm2.room_id=r.id) AS members,
               -- [PERF] JOIN 제거 — email 직접 서브쿼리 (인덱스 활용)
@@ -3198,6 +3675,7 @@ app.get('/api/rooms', auth, async (req, res) => {
                 WHERE rmb.room_id=r.id AND ub.is_notify_sender=TRUE
               ) AS is_bot_room,   -- [2026-07-02] is_notify_sender 플래그 멤버 있으면 봇방 → 카드 렌더
               CASE
+                WHEN r.is_self THEN r.name
                 WHEN r.type='direct' THEN COALESCE(
                   (SELECT u.username FROM room_members rm_p
                    JOIN users u ON u.id=rm_p.user_id
@@ -3304,6 +3782,7 @@ app.get('/api/rooms', auth, async (req, res) => {
       requesterName: r.requester_name || undefined,
       tenantName: r.tenant_name || undefined,  // [NEW] 전달 메시지 창용 테넌트명
       isBotRoom: r.is_bot_room === true,
+      isSelf:    r.is_self === true,      // 나와의 채팅방
       muted:     r.muted === true,        // [NEW 2026-07-12] 방 알림 끄기
       favorite:  r.favorite === true,     // [NEW 2026-07-12] 채팅방 즐겨찾기
       restriction: r.restriction || null, // [NEW 2026-11-24] 협력 관계 해제 사용 제한
@@ -3394,6 +3873,12 @@ app.post('/api/direct/request', auth, async (req, res) => {
 
     // ── 2. 액션별 상태 처리 ──
     let newStatus, systemMsgContent, wsStatus
+    // [FIX 2026-10-01] 실제 대화가 있던 방은 재요청/수락 시 joined_at 리셋 금지 (이력 소실 방지)
+    //   기존: 기존 방이 pending 플로우를 타면 요청·수락 시점마다 joined_at=NOW() → 이전 대화 전부 숨김
+    const { rows: _hist } = await client.query(
+      `SELECT 1 FROM messages WHERE room_id=$1 AND msg_type<>'system' LIMIT 1`, [roomId]
+    )
+    const _keepHistory = !isNew && _hist.length > 0
 
     if (action === 'request') {
       // ── [ERP 사내] 같은 테넌트 ERP 회원끼리는 수락/거절 없이 즉시 대화 시작 ──
@@ -3437,7 +3922,11 @@ app.post('/api/direct/request', auth, async (req, res) => {
         isPolicyDirectAllowed = polRows.length > 0
       }
 
-      if (isSameTenantErp || isAcceptedContact || isPolicyDirectAllowed) {
+      // [p3 2026-10-01] 시스템 계정 상대 / 같은 테넌트는 항상 대화 가능
+      const isSystemPeer = !!(myInfo && targetInfo &&
+        (Number(myInfo.member_type) === 0 || Number(targetInfo.member_type) === 0))
+      const isSameTenant = !!(myInfo && targetInfo && myInfo.tenant_id === targetInfo.tenant_id)
+      if (isSameTenantErp || isAcceptedContact || isPolicyDirectAllowed || isSystemPeer || isSameTenant) {
         // 즉시 active — pending/수락 없이 바로 대화 가능
         newStatus        = 'active'
         wsStatus         = 'active'
@@ -3564,7 +4053,7 @@ app.post('/api/direct/request', auth, async (req, res) => {
         await client.query(
           `UPDATE rooms SET status=NULL, created_by=NULL WHERE id=$1`, [roomId]
         )
-        await client.query(
+        if (!_keepHistory) await client.query(
           `UPDATE room_members SET joined_at=NOW() WHERE room_id=$1`, [roomId]
         )
       } else {
@@ -3631,6 +4120,16 @@ app.post('/api/direct/request', auth, async (req, res) => {
         return res.json({ ok: true, roomId, status: null, room: roomNormal })
       }
 
+      // [p3 2026-10-01] 자동수락 정책 — pending(요청/수락) 단계 제거.
+      //   여기까지 왔다 = 같은 테넌트·시스템·친구·정책 허용 어디에도 해당하지 않음 = 대화 권한 없음.
+      //   기존엔 pending → 상대 자동수락으로 사실상 권한 우회가 됐다. → 거부.
+      //   (트랜잭션 ROLLBACK 으로 위에서 만든 신규 방/재입장 처리도 함께 취소)
+      if (action === 'request') {
+        await client.query('ROLLBACK')
+        log.info(`[direct/request] 대화 권한 없음 → 403 by=${myId} target=${targetId}`)
+        return res.status(403).json({ error: '해당 사용자와 1:1 대화 권한이 없습니다.', code: 'DIRECT_NOT_ALLOWED' })
+      }
+
       // 요청: A(요청자)→myStatus='pending_sent', B(수신자)→status='pending'
       // DB rooms.status는 'pending'으로 통일 (스키마 CHECK 제약 준수)
       newStatus = 'pending_sent'   // A 클라이언트 화면용 (DB 저장 안 함)
@@ -3641,7 +4140,7 @@ app.post('/api/direct/request', auth, async (req, res) => {
       //   남아있던 멤버: joined_at 유지 → 전체 이력
       //   재입장 멤버:   joined_at=NOW() (신규 INSERT 기본값) → 재입장 이후 이력만
       // - 최초 요청 / rejected 재요청: 전체 joined_at 갱신 (새 시작)
-      if (!(roomStatus === 'closed' || roomStatus === 'request_cancelled')) {
+      if (!(roomStatus === 'closed' || roomStatus === 'request_cancelled') && !_keepHistory) {
         await client.query(
           `UPDATE room_members SET joined_at=NOW() WHERE room_id=$1`,
           [roomId]
@@ -3674,8 +4173,11 @@ app.post('/api/direct/request', auth, async (req, res) => {
       newStatus = 'active'
       wsStatus  = 'active'
       systemMsgContent = `${myName}님이 1:1 대화 요청을 수락했습니다.`
-      // joined_at 갱신 → 수락 시점부터 메시지 보임
-      await client.query(
+      // [FIX 2026-10-01 p2] 이미 활성(status NULL) + 대화 이력 있는 방 → 자동수락 잔재.
+      //   '요청을 수락했습니다' 메시지 생략 (joined_at 은 p1 의 _keepHistory 로 유지)
+      if (_keepHistory && existRooms[0]?.status == null) systemMsgContent = null
+      // joined_at 갱신 → 수락 시점부터 메시지 보임 (실대화 이력 있는 방은 유지)
+      if (!_keepHistory) await client.query(
         `UPDATE room_members SET joined_at=NOW() WHERE room_id=$1`,
         [roomId]
       )
@@ -3705,14 +4207,14 @@ app.post('/api/direct/request', auth, async (req, res) => {
     }
 
     // ── 3. 시스템 메시지 저장 ──
-    const { rows: sysMsg } = await client.query(
+    const { rows: sysMsg } = systemMsgContent ? await client.query(
       `INSERT INTO messages (room_id, sender_id, sender_name, msg_type, content)
        VALUES ($1,$2,$3,'system',$4)
        RETURNING id, room_id AS "roomId", sender_id AS "senderId",
                  sender_name AS "senderName", msg_type AS type,
                  content, created_at AS "createdAt"`,
       [roomId, myId, myName, systemMsgContent]
-    )
+    ) : { rows: [] }
 
     // ── 4. 방 전체 정보 조회 ──
     const { rows: fullRoom } = await client.query(
@@ -3895,7 +4397,8 @@ app.post('/api/rooms/direct', auth, async (req, res) => {
       //     (leave 엔드포인트). 그래서 기존 조건(bPresent && !isClosed)은 절대 성립하지 않아
       //     항상 pending_sent 로 열렸고 → 입력창이 잠겼다.
       //     판단 기준은 'closed 여부'가 아니라 '상대(B)가 아직 이 방의 멤버인가' 이다.
-      const _simpleRejoin = bPresent
+      // [p3 2026-10-01] 자동수락 정책 — 상대도 나간 방이라도 재승인 없이 바로 정상 방
+      const _simpleRejoin = true
 
       // status 초기화 (closed → NULL). created_by 는 재요청일 때만 A 로 갱신.
       if (_simpleRejoin) {
@@ -3984,9 +4487,11 @@ app.post('/api/rooms/direct', auth, async (req, res) => {
       return res.status(403).json({ error: '해당 회원 그룹과 1:1 채팅이 허용되지 않습니다.' })
     }
     const { rows: rRows } = await client.query(
-      `INSERT INTO rooms (name,type,scope,created_by) VALUES ($1,'direct','direct',$2) RETURNING *`,
-      [tUser[0]?.username || '알수없음', req.user.id]
+      `INSERT INTO rooms (name,type,scope,created_by) VALUES ($1,'direct','direct',NULL) RETURNING *`,
+      [tUser[0]?.username || '알수없음']
     );
+    // [p3 2026-10-01] created_by 미기록 — 1:1 방은 생성 즉시 활성(요청자 개념 없음).
+    //   created_by 가 남으면 첫 메시지 때 서버가 'pending_sent'로 오인해 1:1 요청을 발송했다.
     const room = rRows[0];
     await insertRoomCreatedNotice(room.id, req.user.id, req.user.displayName || req.user.username, client);   // [NEW 2026-07-31]
     await client.query(`INSERT INTO room_members (room_id,user_id) VALUES ($1,$2),($1,$3)`,
@@ -4007,33 +4512,12 @@ app.post('/api/rooms/direct', auth, async (req, res) => {
       // 외부 테넌트: 방 생성만 — HTTP 응답으로만 전달 (WS 미발송 → 중복 방지)
       // ChatPage에서 이미 addRoom+openWindow 처리하므로 WS room_created 불필요
     } else {
-      // 같은 테넌트(사내): 즉시 채팅 시작 — 시스템 메시지 + B에게 WS 발송
-      const { rows: sysMsgRows } = await query(
-        `INSERT INTO messages (room_id, sender_id, sender_name, msg_type, content)
-         VALUES ($1, $2, $3, 'system', $4)
-         RETURNING id, room_id AS "roomId", sender_id AS "senderId",
-                   sender_name AS "senderName", msg_type AS "type",
-                   content, created_at AS "createdAt"`,
-        [room.id, req.user.id, actorName, `${actorName}님이 1:1 대화를 요청했습니다.`]
-      );
-      // B(수신자): pending 상태로 추가
-      sendToUser(targetUserId, {
-        type: 'room_created',
-        room: fullRoom[0] || room,
-        requesterName: actorName,
-        isNewRequest: true,
-      });
-      // A(요청자): room_created
-      const roomForA = { ...(fullRoom[0] || room), status: 'pending_sent' }
-      sendToUser(req.user.id, {
-        type: 'room_created',
-        room: roomForA,
-        isNewRequest: false,
-      });
-      // 시스템 메시지 broadcast
-      if (sysMsgRows.length) {
-        await broadcast(room.id, { type: 'message', message: sysMsgRows[0] });
-      }
+      // 같은 테넌트(사내): 즉시 채팅 시작 — B에게 정상 방으로 WS 발송
+      // [p3 2026-10-01] '1:1 대화를 요청했습니다' 메시지·pending 전송 제거
+      //   (생성 안내는 insertRoomCreatedNotice '대화방이 생성되었습니다' 로 대체)
+      const roomNormal = { ...(fullRoom[0] || room), status: null }
+      sendToUser(targetUserId, { type: 'room_created', room: roomNormal, isNewRequest: false });
+      sendToUser(req.user.id,  { type: 'room_created', room: roomNormal, isNewRequest: false });
     }
 
     res.json(fullRoom[0] || room);
@@ -4623,13 +5107,19 @@ app.post('/api/external-invite', auth, async (req, res) => {
 
   if (!email) return res.status(400).json({ error: '이메일을 입력하세요.' })
 
-  // 이미 ERP 가입자인지 확인
+  // 이미 가입 회원인지 확인
+  // [p3 2026-10-01] 회원 여부와 관계없이 초대 메일 발송 — 수신 측(InvitePage)에서 회원/비회원 분기.
+  //   단, 같은 회사 직원은 주소록에서 바로 대화 가능하므로 초대 차단.
   const { rows: existing } = await query(
-    `SELECT u.id, t.member_type FROM users u JOIN tenants t ON t.id=u.tenant_id
-     WHERE u.email=$1 AND u.is_active=TRUE LIMIT 1`, [email]
+    `SELECT u.id, u.tenant_id, t.member_type FROM users u JOIN tenants t ON t.id=u.tenant_id
+     WHERE LOWER(u.email)=$1 AND u.is_active=TRUE LIMIT 1`, [email]
   )
-  if (existing.length && Number(existing[0].member_type) !== 9) {
-    return res.status(409).json({ error: '가입 회원입니다. 친구 추가를 이용하세요.', isErpMember: true, userId: existing[0].id })
+  const inviteeIsMember = existing.length > 0 && Number(existing[0].member_type) !== 9
+  if (existing.length && String(existing[0].tenant_id) === String(req.user.tenantId)) {
+    return res.status(409).json({
+      error: '같은 회사 직원입니다. 주소록에서 바로 대화하세요.',
+      isErpMember: true, sameTenant: true, userId: existing[0].id,   // isErpMember: 구버전 클라이언트 오류표시 호환
+    })
   }
 
   // 초대 링크 생성
@@ -4656,6 +5146,12 @@ app.post('/api/external-invite', auth, async (req, res) => {
   const inviteCustomMsg = customMsg
     ? ML.callout(`"${customMsg}"`, 'info')
     : ''
+  // [p3 2026-10-01] 회원/비회원 안내 문구 분기
+  const inviteGuide = inviteeIsMember
+    ? ML.callout('이미 엣셋톡 회원이시네요. 아래 버튼을 누르면 바로 연결됩니다.<br>앱의 <strong>쪽지 › 초대 받은함</strong>에서도 승인할 수 있어요.', 'info') +
+      ML.button('초대 승인하고 대화하기 →', inviteUrl)
+    : ML.callout('별도 회원가입 없이 <strong>아래 버튼 한 번</strong>으로 바로 참여할 수 있어요.', 'info') +
+      ML.button('채팅 참여하기 →', inviteUrl)
   await sendMail({
     to: email,
     subject: `[${inviterTenant}] ${inviterName}님이 엣셋톡에 초대했습니다`,
@@ -4665,8 +5161,7 @@ app.post('/api/external-invite', auth, async (req, res) => {
       body:
         ML.intro(`<strong style="color:#0f172a;">${inviterName}</strong>님 <span style="color:#64748b;">(${inviterTenant})</span>이 <strong style="color:#0f172a;">"엣셋톡"</strong>에 초대했습니다.`) +
         inviteCustomMsg +
-        ML.callout('별도 회원가입 없이 <strong>아래 버튼 한 번</strong>으로 바로 참여할 수 있어요.', 'info') +
-        ML.button('채팅 참여하기 →', inviteUrl) +
+        inviteGuide +
         ML.rawHtml(`<p style="margin:0;font-size:12px;line-height:1.6;color:#94a3b8;">버튼이 동작하지 않으면 아래 주소를 복사해 브라우저에 붙여넣어 주세요.<br><a href="${inviteUrl}" style="color:#5a5a8d;text-decoration:underline;word-break:break-all;">${inviteUrl}</a></p>`, 16) +
         ML.meta([
           ['링크 유효기간', '72시간'],
@@ -4676,7 +5171,24 @@ app.post('/api/external-invite', auth, async (req, res) => {
     }),
   }).catch(e => log.warn('[external-invite] 메일 발송 실패:', e.message))
 
-  res.json({ ok: true, token, inviteUrl })
+  // [p3 2026-10-01] 수신자가 회원 → 초대 받은함 실시간 갱신 + 푸시
+  if (inviteeIsMember) {
+    const inviteeId = existing[0].id
+    try {
+      sendToUser(inviteeId, {
+        type: 'external_invite_received',
+        invite: { id: inv[0].id, inviterId: req.user.id, inviterName, inviterTenant, createdAt: new Date().toISOString() },
+      })
+      sendPush(inviteeId, {
+        title: `${inviterName}님의 대화 초대`,
+        body:  `${inviterName}${inviterTenant ? ` (${inviterTenant})` : ''}님이 초대했습니다. 쪽지 › 초대 받은함에서 승인하세요.`,
+        tag:   `external-invite-${inv[0].id}`,
+        url:   '/chat',
+      }).catch(() => {})
+    } catch (e) { log.warn('[external-invite] 회원 알림 실패:', e.message) }
+  }
+
+  res.json({ ok: true, token, inviteUrl, inviteeIsMember })
 })
 
 // GET /api/external-invites/pending — 내가 보낸 파트너 초대 중 미가입 목록
@@ -4713,7 +5225,10 @@ app.get('/api/external-invites/history', auth, async (req, res) => {
   try {
     const { rows } = await query(
       `SELECT ei.id, ei.invitee_email, ei.status, ei.invite_type, ei.token,
-              ei.created_at, ei.expires_at, ei.used_at,
+              ei.created_at, ei.expires_at, ei.used_at, ei.declined_at,
+              EXISTS (SELECT 1 FROM users u JOIN tenants t ON t.id=u.tenant_id
+                       WHERE LOWER(u.email)=LOWER(ei.invitee_email) AND u.is_active=TRUE
+                         AND t.member_type <> 9) AS invitee_is_member,
               CASE WHEN ei.expires_at < NOW() THEN TRUE ELSE FALSE END AS is_expired
          FROM external_invites ei
         WHERE ei.inviter_id = $1
@@ -4727,17 +5242,130 @@ app.get('/api/external-invites/history', auth, async (req, res) => {
     res.json(rows.map(r => ({
       id:         r.id,
       email:      r.invitee_email,
-      status:     r.is_expired && r.status === 'pending' ? 'expired' : r.status,
+      status:     r.declined_at ? 'declined'
+                : (r.is_expired && r.status === 'pending' ? 'expired' : r.status),
+      declinedAt: r.declined_at,
+      inviteeIsMember: r.invitee_is_member,     // [p3] 보낸함 '회원' 표시
       inviteType: r.invite_type,
       createdAt:  r.created_at,
       expiresAt:  r.expires_at,
       usedAt:     r.used_at,
       isExpired:  r.is_expired,
-      inviteUrl:  (r.status === 'pending' && !r.is_expired)
+      inviteUrl:  (r.status === 'pending' && !r.is_expired && !r.declined_at)
                     ? `${baseUrl}/talk/invite/${r.token}` : null,
     })))
   } catch (e) {
     log.error('[external-invites/history]', e)
+    res.status(500).json({ error: '서버 오류' })
+  }
+})
+
+// ── [p3 2026-10-01] 회원 대상 파트너 초대 — 초대 받은함 / 승인 / 거절 ─────────────
+//   대상: invite_type='partner' + invitee_email = 내 이메일.
+//   승인 = 양방향 주소록 + 1:1 방(connectInvitedMember), 메일 링크 클릭과 동일 처리.
+async function _loadMyInvite(req, id) {
+  const { rows: me } = await query(`SELECT email, tenant_id FROM users WHERE id=$1`, [req.user.id])
+  const myEmail = normalizeEmail(me[0]?.email || '')
+  const { rows } = await query(
+    `SELECT ei.*, u.tenant_id AS inviter_tenant_id
+       FROM external_invites ei JOIN users u ON u.id = ei.inviter_id
+      WHERE ei.id=$1 AND COALESCE(ei.invite_type,'partner')='partner'`, [id])
+  if (!rows.length) return { err: [404, '초대를 찾을 수 없습니다.'] }
+  const inv = rows[0]
+  if (!myEmail || normalizeEmail(inv.invitee_email || '') !== myEmail) return { err: [403, '내게 온 초대가 아닙니다.'] }
+  return { inv, me: me[0] }
+}
+
+app.get('/api/external-invites/received', auth, async (req, res) => {
+  try {
+    const { rows: me } = await query(`SELECT email FROM users WHERE id=$1`, [req.user.id])
+    const myEmail = normalizeEmail(me[0]?.email || '')
+    if (!myEmail) return res.json([])
+    const { rows } = await query(
+      `SELECT ei.id, ei.status, ei.created_at, ei.expires_at, ei.used_at, ei.declined_at,
+              ei.inviter_id, u.username AS inviter_name, t.tenant_name AS inviter_tenant,
+              ei.room_id, r.name AS room_name, r.type AS room_type
+         FROM external_invites ei
+         JOIN users u   ON u.id = ei.inviter_id
+         JOIN tenants t ON t.id = u.tenant_id
+         LEFT JOIN rooms r ON r.id = ei.room_id
+        WHERE LOWER(ei.invitee_email) = $1
+          AND COALESCE(ei.invite_type,'partner') = 'partner'
+          AND u.tenant_id <> $2
+        ORDER BY ei.created_at DESC
+        LIMIT 200`, [myEmail, req.user.tenantId])
+    res.json(rows.map(r => ({
+      id:            r.id,
+      inviterId:     r.inviter_id,
+      inviterName:   r.inviter_name,
+      inviterTenant: r.inviter_tenant,
+      roomId:        r.room_id || null,
+      roomName:      r.room_type === 'group' ? r.room_name : null,   // 그룹방 초대면 방 이름
+      status: r.declined_at ? 'declined'
+            : r.status === 'used' ? 'accepted'
+            : (new Date(r.expires_at) < new Date() ? 'expired' : 'pending'),
+      createdAt:   r.created_at,
+      expiresAt:   r.expires_at,
+      respondedAt: r.declined_at || r.used_at || null,
+    })))
+  } catch (e) {
+    log.error('[external-invites/received]', e)
+    res.status(500).json({ error: '서버 오류' })
+  }
+})
+
+app.post('/api/external-invites/:id/accept', auth, async (req, res) => {
+  try {
+    const { inv, me, err } = await _loadMyInvite(req, req.params.id)
+    if (err) return res.status(err[0]).json({ error: err[1] })
+    if (inv.declined_at) return res.status(410).json({ error: '거절한 초대입니다.' })
+    if (inv.status !== 'used' && new Date(inv.expires_at) < new Date())
+      return res.status(410).json({ error: '초대가 만료되었습니다. 초대자에게 재초대를 요청하세요.' })
+    if (String(inv.inviter_tenant_id) === String(me.tenant_id))
+      return res.status(409).json({ error: '같은 회사 직원입니다. 주소록에서 바로 대화하세요.', code: 'SAME_TENANT' })
+    let roomId
+    if (inv.room_id) {
+      // 방 지정 초대 → 해당 방 멤버로 참여 (메일 링크 autoJoin 과 동일)
+      await query(
+        `INSERT INTO room_members (room_id, user_id, joined_at) VALUES ($1,$2,NOW())
+         ON CONFLICT (room_id, user_id) DO NOTHING`, [inv.room_id, req.user.id])
+      try {
+        await broadcast(inv.room_id, {
+          type: 'member_joined', roomId: inv.room_id, userId: req.user.id, username: req.user.username,
+          userInfo: { id: req.user.id, username: req.user.username,
+                      displayName: req.user.displayName || req.user.username,
+                      tenantId: req.user.tenantId, tenantName: req.user.tenantName, avatarUrl: null },
+        })
+      } catch (_) {}
+      roomId = inv.room_id
+    } else {
+      roomId = await connectInvitedMember(inv.inviter_id, req.user.id)   // 재승인 시에도 같은 방 반환
+    }
+    if (inv.status !== 'used') {
+      await query(
+        `UPDATE external_invites SET use_count = use_count + 1, used_at = NOW(), status='used' WHERE id=$1`,
+        [inv.id]).catch(() => {})
+      sendToUser(inv.inviter_id, { type: 'external_invite_updated', id: inv.id, status: 'used' })
+    }
+    res.json({ ok: true, roomId })
+  } catch (e) {
+    log.error('[external-invites/accept]', e)
+    res.status(500).json({ error: '서버 오류' })
+  }
+})
+
+app.post('/api/external-invites/:id/decline', auth, async (req, res) => {
+  try {
+    const { inv, err } = await _loadMyInvite(req, req.params.id)
+    if (err) return res.status(err[0]).json({ error: err[1] })
+    if (inv.status === 'used') return res.status(409).json({ error: '이미 승인한 초대입니다.' })
+    if (!inv.declined_at) {
+      await query(`UPDATE external_invites SET declined_at = NOW() WHERE id=$1`, [inv.id])
+      sendToUser(inv.inviter_id, { type: 'external_invite_updated', id: inv.id, status: 'declined' })
+    }
+    res.json({ ok: true })
+  } catch (e) {
+    log.error('[external-invites/decline]', e)
     res.status(500).json({ error: '서버 오류' })
   }
 })
@@ -4863,6 +5491,15 @@ async function canInviteContact(meId, meMemberType, meTenantId, targetUserId) {
 
   // 파트너 (member_type=2) 는 초청 ERP 테넌트 멤버만 가능
   if (Number(meMemberType) === 2) {
+    // [FIX 2026-09-16] 시스템 계정은 파트너에게도 노출되므로(invitable 파트너 분기) 추가도 허용해야 한다.
+    //   [경고] 조회 목록에 뜨는 대상은 항상 추가까지 성공해야 한다.
+    //          여기서 막으면 '목록에는 있는데 추가만 실패'하는 상태가 된다.
+    if (Number(t.target_member_type) === 0) {
+      if (!t.is_external_visible) {
+        return { ok: false, reason: '대상 사용자의 협업 노출이 비활성입니다.' }
+      }
+      return { ok: true }
+    }
     const { rows: pi } = await query(
       `SELECT 1 FROM partner_invites WHERE partner_id = $1 AND tenant_id = $2 LIMIT 1`,
       [meId, t.tenant_id]
@@ -4871,6 +5508,32 @@ async function canInviteContact(meId, meMemberType, meTenantId, targetUserId) {
     return { ok: true }
   }
 
+  // [NEW 2026-09-15] 상호주의 — 내가 외부 비공개면 타사 회원을 추가할 수 없다.
+  //   [경고] 조회(invitable)만 막으면 충분하지 않다. 친구추가는 autoAccept(즉시 양방향
+  //          accepted)라 요청 한 번으로 상대 주소록에 내가 등록되어 비공개가 무력화된다.
+  //          조회와 이 쓰기 경로를 항상 같은 규칙으로 유지할 것.
+  //   시스템 계정(member_type=0)은 대상/주체 모두 예외.
+  if (Number(meMemberType) !== 0 && Number(t.target_member_type) !== 0) {
+    const { rows: meRows } = await query(
+      `SELECT u.is_external_visible AS uv, tt.is_external_visible AS tv
+         FROM users u JOIN tenants tt ON tt.id = u.tenant_id
+        WHERE u.id = $1 LIMIT 1`,
+      [meId]
+    )
+    if (!(meRows[0]?.uv === true && meRows[0]?.tv === true)) {
+      return { ok: false, reason: '내 정보 외부 공개가 꺼져 있어 타사 회원을 추가할 수 없습니다.' }
+    }
+  }
+
+  // 대상 공개 여부
+  // [CHANGE 2026-09-15] 시스템 계정은 테넌트 공개설정을 보지 않는다(invitable 조회 규칙과 일치).
+  //   [경고] 여기서 t_external 을 같이 보면, 목록에는 뜨는데 추가만 실패한다.
+  if (Number(t.target_member_type) === 0) {
+    if (!t.is_external_visible) {
+      return { ok: false, reason: '대상 사용자의 협업 노출이 비활성입니다.' }
+    }
+    return { ok: true }
+  }
   // ERP (member_type=1) 는 양쪽 협업 Y + 정책 통과 필요
   if (!t.t_external || !t.is_external_visible) {
     return { ok: false, reason: '대상 사용자/테넌트의 협업 노출이 비활성입니다.' }
@@ -4894,10 +5557,18 @@ async function canInviteContact(meId, meMemberType, meTenantId, targetUserId) {
 app.get('/api/contact-requests/invitable', auth, async (req, res) => {
   try {
     const { rows: myTypeRow } = await query(
-      `SELECT t.member_type FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE u.id=$1 LIMIT 1`,
+      `SELECT t.member_type,
+              u.is_external_visible AS my_visible,
+              t.is_external_visible AS my_tenant_visible
+         FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE u.id=$1 LIMIT 1`,
       [req.user.id]
     )
     const myMemberType = Number(myTypeRow[0]?.member_type ?? 1)
+    // [NEW 2026-09-15] 상호주의 — 내가 외부에 비공개면 타사 회원이 조회되지 않는다.
+    //   판정 기준은 '남이 나를 볼 수 있는가'와 같다: 사용자 AND 테넌트 둘 다 TRUE.
+    //   둘 중 하나라도 꺼져 있으면 타사에서 나를 못 찾으므로 나도 타사를 못 찾는다.
+    //   [경고] 시스템 계정(member_type=0)은 예외 — 아래 관리자 분기에서 전체 조회.
+    const meVisible = myTypeRow[0]?.my_visible === true && myTypeRow[0]?.my_tenant_visible === true
 
     if (myMemberType === 9) {
       return res.status(403).json({ error: '1회성 게스트는 초대 권한이 없습니다.' })
@@ -4916,7 +5587,34 @@ app.get('/api/contact-requests/invitable', auth, async (req, res) => {
             OR (cr.to_user_id = $1 AND cr.from_user_id = u.id)
       )`
 
-    if (myMemberType === 2) {
+    if (req.user.isAdmin || myMemberType === 0) {
+      // [NEW 2026-09-15] 관리자·시스템 계정은 주소록 추가에서 모든 사용자를 조회한다.
+      //   공개 여부(사용자·테넌트)를 보지 않는다. 승인·활성·테넌트 활성만 확인하고
+      //   1회성 게스트 테넌트(member_type=9)는 기존과 동일하게 제외한다.
+      sql = `
+        SELECT u.id, u.username, u.email, u.avatar_base64,
+               u.alias_seq, t.member_type,
+               t.id AS tenant_id, t.tenant_name,
+               -- [경고] 관리자 분기에서는 항상 TRUE. 클라이언트(ErpInviteModal)가
+               --   is_visible=false 행을 숨기므로, 여기서 실제 공개여부를 내리면
+               --   '관리자는 모든 사용자 조회' 요건이 화면 단에서 다시 깨진다.
+               TRUE AS is_visible,
+               EXISTS (
+                 SELECT 1 FROM contact_requests cr
+                  WHERE ((cr.from_user_id = $1 AND cr.to_user_id = u.id)
+                      OR (cr.to_user_id = $1 AND cr.from_user_id = u.id))
+                    AND cr.status IN ('accepted','pending')
+               ) AS already_added
+          FROM users u
+          JOIN tenants t ON t.id = u.tenant_id
+         WHERE u.id != $1
+           AND u.is_approved = TRUE AND u.is_active = TRUE
+           AND t.is_active = TRUE AND t.member_type != 9
+           ${like ? 'AND (u.username ILIKE $2 OR u.email ILIKE $2 OR t.tenant_name ILIKE $2)' : ''}
+         ORDER BY t.tenant_name, u.username
+         LIMIT ${limit}`
+      params = like ? [req.user.id, like] : [req.user.id]
+    } else if (myMemberType === 2) {
       // [FIX 2026-06-24] 파트너 친구추가 — 초청 "테넌트 전체" → "실제 초대한 멤버(inviter_id)"만.
       //   그룹 멤버추가/쪽지(둘 다 /api/users 파트너 분기=초대자만)와 일치시킴.
       //   partner_invites.inviter_id 누락 대비 accepted contact_requests 도 OR 로 보강(=/api/users 와 동일 기준).
@@ -4945,6 +5643,10 @@ app.get('/api/contact-requests/invitable', auth, async (req, res) => {
                   AND ((cr.from_user_id = $1 AND cr.to_user_id = u.id)
                     OR (cr.from_user_id = u.id AND cr.to_user_id = $1))
              )
+             -- [NEW 2026-09-15] 시스템/관리자 계정은 파트너에게도 항상 노출.
+             --   테넌트 외부공개 설정과 무관. 계정 자신의 외부공개 플래그만 본다
+             --   (알림 발신 봇 계정은 비공개로 두어 여기서 걸러진다).
+             OR (t.member_type = 0 AND u.is_external_visible = TRUE)
            )
            ${like ? 'AND (u.username ILIKE $2 OR u.email ILIKE $2 OR t.tenant_name ILIKE $2)' : ''}
          ORDER BY t.tenant_name, u.username
@@ -4959,7 +5661,13 @@ app.get('/api/contact-requests/invitable', auth, async (req, res) => {
                -- [NEW 2026-07-22] 개선안 #2/#4 — 현재 외부공개 여부를 응답에 포함해
                --   클라이언트가 비공개 회원을 조회 목록에서 숨기거나 '추가완료(비공개)'로
                --   구분 표시할 수 있게 한다. (양쪽 공개여야 협업 노출로 간주)
-               (u.is_external_visible = TRUE AND t.is_external_visible = TRUE) AS is_visible,
+               -- [CHANGE 2026-09-15] 시스템 계정(member_type=0)은 계정 자신의 공개 플래그만 본다.
+               --   (클라이언트가 is_visible=false 행을 숨기므로 여기서도 동일 규칙을 써야
+               --    시스템 테넌트가 비공개여도 관리자 계정이 목록에 남는다)
+               (CASE WHEN t.member_type = 0
+                     THEN u.is_external_visible = TRUE
+                     ELSE (u.is_external_visible = TRUE AND t.is_external_visible = TRUE)
+                END) AS is_visible,
                (
                  EXISTS (
                    SELECT 1 FROM contact_requests cr
@@ -4981,7 +5689,11 @@ app.get('/api/contact-requests/invitable', auth, async (req, res) => {
              (u.tenant_id = $2 AND (t.member_type = 1 OR u.is_external_visible IS NOT FALSE))
              OR (
                -- 타 ERP 테넌트 — 양쪽 협업 Y + 정책 통과
-               t.member_type = 1
+               -- [CHANGE 2026-09-15] 내가 비공개면 이 경로 전체를 닫는다(상호주의).
+               --   [경고] 절을 통째로 지우면 $3 이 미참조가 되어 bind 파라미터 수가 어긋난다.
+               --          반드시 이렇게 상수 FALSE 로 막을 것.
+               ${meVisible ? 'TRUE' : 'FALSE'}
+               AND t.member_type = 1
                AND u.is_external_visible = TRUE
                AND t.is_external_visible = TRUE
                AND EXISTS (
@@ -4991,12 +5703,13 @@ app.get('/api/contact-requests/invitable', auth, async (req, res) => {
                )
              )
              -- [FIX 2026-07-03] 시스템/관리자 계정(member_type=0)도 조회 대상 —
-             --   member_type=1 만 허용하던 제약 해지. 일반 사용자와 동일한 공개 규칙 적용:
-             --   테넌트 외부공개 + 사용자 외부공개 (활성 여부는 상단 WHERE 에서 공통 체크).
+             --   member_type=1 만 허용하던 제약 해지.
+             -- [CHANGE 2026-09-15] 시스템 테넌트의 외부공개 설정은 보지 않는다.
+             --   관리자 계정은 모든 회원사에 열려 있어야 하고, 노출 여부는 계정 자신의
+             --   외부공개 플래그로만 제어한다(알림 발신 봇 계정 = 비공개 → 여기서 제외).
              OR (
                t.member_type = 0
                AND u.is_external_visible = TRUE
-               AND t.is_external_visible = TRUE
              )
              -- [FIX 2026-06-30] 파트너(member_type=2)도 조회 대상
              -- [FIX 2026-07-22] 개선안 #2 — 비공개로 전환된 파트너는 '새로 조회'되지 않도록
@@ -5006,7 +5719,8 @@ app.get('/api/contact-requests/invitable', auth, async (req, res) => {
                t.member_type = 2
                AND (
                  -- 외부 공개(협업 노출) 파트너 — 협업 주소록에서 발견·추가 가능
-                 (u.is_external_visible = TRUE AND t.is_external_visible = TRUE)
+                 --   [CHANGE 2026-09-15] 내가 비공개면 이 경로도 닫는다(초대 이력만 남김).
+                 ${meVisible ? '(u.is_external_visible = TRUE AND t.is_external_visible = TRUE)' : 'FALSE'}
                  -- 또는 내가 초대했거나 이미 accepted 관계인 파트너 (추가완료로만 표시)
                  OR u.id IN (SELECT pi.partner_id FROM partner_invites pi WHERE pi.inviter_id = $1)
                  OR EXISTS (
@@ -5032,8 +5746,8 @@ app.get('/api/contact-requests/invitable', auth, async (req, res) => {
       displayName: userDisplayName(r.username, r.alias_seq || 0),
       email: r.email, avatarUrl: r.avatar_base64 || null,
       tenantId: r.tenant_id, tenantName: r.tenant_name,
-      memberType: r.member_type || 1,
-      accountType: memberTypeToAccountType(r.member_type || 1),
+      memberType: r.member_type ?? 1,
+      accountType: memberTypeToAccountType(r.member_type ?? 1),
       alreadyAdded: r.already_added === true, // [NEW 2026-06-18] 이미 주소록/초대중 → 클라 '추가완료' 표시
       // [NEW 2026-07-22] 개선안 #2/#4 — 현재 외부공개 여부. 파트너 분기(위)엔 is_visible 컬럼이
       //   없으므로 undefined→기본 true 로 둔다(파트너는 초대자 관계로만 노출되므로 안전).
@@ -5052,7 +5766,13 @@ app.post('/api/contact-requests/bulk-invite', auth, async (req, res) => {
   const userIds = Array.isArray(req.body?.userIds) ? req.body.userIds : []
   const message = (req.body?.message || '').trim() || null
   // [2026-06-12] 주소록 친구추가 = 자동수락. true 면 pending 없이 즉시 accepted 관계 생성.
-  const autoAccept = req.body?.autoAccept === true
+  // [CHANGE 2026-09-16] 친구추가는 항상 자동 승인 — pending 상태를 만들지 않는다.
+  //   기존: 클라가 autoAccept:true 를 보내야만 즉시 accepted, 아니면 pending 으로 남았다.
+  //         웹 모달이 이 값을 보내지 않아 '추가완료'로 보이지만 실제로는 대기 상태였다.
+  //   [경고] 자동 승인이므로 추가하는 즉시 상대 주소록에도 내가 올라간다.
+  //          비공개 사용자의 무단 노출은 canInviteContact 의 상호주의 검사로 막는다.
+  //          되돌리려면 autoAccept:false 를 명시적으로 보내면 된다.
+  const autoAccept = req.body?.autoAccept !== false
 
   if (!userIds.length) return res.status(400).json({ error: 'userIds 배열이 필요합니다.' })
   if (userIds.length > 100) return res.status(400).json({ error: '한 번에 100명 이하로만 초대할 수 있습니다.' })
@@ -5106,9 +5826,20 @@ app.post('/api/contact-requests/bulk-invite', auth, async (req, res) => {
         continue
       }
 
+      // [NEW 2026-09-16] autoAccept:false 를 명시한 호출에서도 시스템 계정은 즉시 accepted.
+      //   [경고] pending 으로 두면 승인해 줄 주체가 없어 영원히 대기 상태로 남고,
+      //          주소록에도 나타나지 않는다(실제 장애). 시스템 계정은 승인 절차가 없다.
+      let isSystemTarget = false
+      if (!autoAccept) {
+        const { rows: tgtType } = await query(
+          `SELECT t.member_type FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE u.id=$1 LIMIT 1`,
+          [targetId]
+        )
+        isSystemTarget = Number(tgtType[0]?.member_type) === 0
+      }
       // [2026-06-12] 친구추가(자동수락) — pending 없이 즉시 양방향 accepted.
       //   기존 pending/cancelled/rejected 가 있어도 accepted 로 승격 (WHERE 절 없음).
-      if (autoAccept) {
+      if (autoAccept || isSystemTarget) {
         try {
           await query(
             `INSERT INTO contact_requests (from_user_id, to_user_id, status, message, responded_at)
@@ -5520,8 +6251,8 @@ app.get('/api/contact-requests/incoming', auth, async (req, res) => {
         avatarUrl: r.avatar_base64 || null,
         tenantId: r.tenant_id,
         tenantName: r.tenant_name,
-        memberType: r.member_type || 1,
-        accountType: memberTypeToAccountType(r.member_type || 1),
+        memberType: r.member_type ?? 1,
+        accountType: memberTypeToAccountType(r.member_type ?? 1),
       },
     })))
   } catch (e) {
@@ -5534,7 +6265,7 @@ app.get('/api/contact-requests/incoming', auth, async (req, res) => {
 app.get('/api/external-invite/:token', async (req, res) => {
   const { token } = req.params
   const { rows } = await query(
-    `SELECT ei.id, ei.status, ei.expires_at, ei.invitee_email, ei.room_id,
+    `SELECT ei.id, ei.status, ei.expires_at, ei.invitee_email, ei.room_id, ei.inviter_id, ei.declined_at,
             COALESCE(ei.invite_type, 'partner') AS invite_type,
             u.username AS inviter_name, t.tenant_name AS inviter_tenant,
             r.name AS room_name, r.type AS room_type
@@ -5547,6 +6278,8 @@ app.get('/api/external-invite/:token', async (req, res) => {
   if (!rows.length) return res.status(404).json({ error: '유효하지 않은 초대 링크입니다.' })
 
   const inv = rows[0]
+  // [p3 2026-10-01] 거절한 초대
+  if (inv.declined_at) return res.status(410).json({ error: '거절한 초대입니다. 다시 연결하려면 초대자에게 재초대를 요청하세요.', status: 'declined', inviterName: inv.inviter_name, inviterTenant: inv.inviter_tenant, inviteType: inv.invite_type })
   if (inv.status === 'used')    return res.status(410).json({ error: '이미 사용된 초대 링크입니다.', status: 'used', email: inv.invitee_email, inviterName: inv.inviter_name, inviterTenant: inv.inviter_tenant, inviteType: inv.invite_type })
   if (new Date(inv.expires_at) < new Date())
     return res.status(410).json({ error: '초대 링크가 만료되었습니다. 재초대를 요청하세요.', status: 'expired', email: inv.invitee_email, inviterName: inv.inviter_name, inviterTenant: inv.inviter_tenant, inviteType: inv.invite_type })
@@ -5591,9 +6324,25 @@ app.get('/api/external-invite/:token', async (req, res) => {
   } catch (e) {
     // 검사 실패는 무시 — 신규 가입 플로우로 진행
   }
+  // [p3 2026-10-01] 수신자가 가입 회원(비회원 테넌트 아님)인지 — InvitePage 가 '로그인 후 연결' 분기에 사용
+  let inviteeIsMember = false
+  if ((inv.invite_type || 'partner') === 'partner') {
+    try {
+      const { rows: mem } = await query(
+        `SELECT 1 FROM users u JOIN tenants t ON t.id=u.tenant_id
+          WHERE LOWER(u.email)=LOWER($1) AND u.is_active=TRUE AND t.member_type <> 9 LIMIT 1`,
+        [inv.invitee_email]
+      )
+      inviteeIsMember = mem.length > 0
+    } catch (_) {}
+  }
+  const _em = String(inv.invitee_email || '')
+  const maskedEmail = _em.includes('@') ? _em.replace(/^(.{0,3})[^@]*/, (m, p) => p + '***') : ''
 
   res.json({
     ok: true,
+    inviteeIsMember,
+    maskedEmail,
     email: inv.invitee_email,
     inviteType: inv.invite_type || 'partner',   // 'partner' | 'guest'
     inviterName: inv.inviter_name,
@@ -5634,12 +6383,51 @@ app.post('/api/external-invite/:token/join', async (req, res) => {
     if (_mdec?.id) {
       try {
         const { rows: mi } = await query(
-          `SELECT status, expires_at, room_id FROM external_invites WHERE token=$1`, [token]
+          `SELECT id, status, expires_at, room_id, inviter_id, invitee_email, declined_at,
+                  COALESCE(invite_type,'partner') AS invite_type
+             FROM external_invites WHERE token=$1`, [token]
         )
         if (!mi.length) return res.status(404).json({ error: '유효하지 않은 링크입니다.' })
         const miv = mi[0]
+        if (miv.declined_at)
+          return res.status(410).json({ error: '거절한 초대입니다. 초대자에게 재초대를 요청하세요.', status: 'declined' })
         if (new Date(miv.expires_at) < new Date())
           return res.status(410).json({ error: '링크가 만료되었습니다.' })
+
+        // [p3 2026-10-01] 이메일 지정 초대(partner)는 초대받은 계정으로만 사용 가능
+        //   (메일 전달·공용 PC 등으로 다른 계정이 연결되는 것 차단). guest 링크는 대상 지정 없음 → 제외.
+        if (miv.invite_type === 'partner') {
+          const { rows: me } = await query(
+            `SELECT u.email, u.tenant_id FROM users u WHERE u.id=$1`, [_mdec.id]
+          )
+          const myEmail = normalizeEmail(me[0]?.email || '')
+          if (!myEmail || myEmail !== normalizeEmail(miv.invitee_email || '')) {
+            const _e = String(miv.invitee_email || '')
+            const _masked = _e.includes('@') ? _e.replace(/^(.{0,3})[^@]*/, (m, p) => p + '***') : ''
+            return res.status(403).json({
+              error: `초대받은 계정(${_masked})으로 로그인해 주세요.`,
+              code: 'INVITE_EMAIL_MISMATCH', maskedEmail: _masked,
+            })
+          }
+
+          // 회원 1:1 초대(방 지정 없음) → 양방향 친구 + 1:1 방 즉시 연결 (재클릭 시에도 같은 방 반환)
+          if (!miv.room_id) {
+            const inviterId = miv.inviter_id
+            const meId = _mdec.id
+            const { rows: it } = await query(`SELECT tenant_id FROM users WHERE id=$1`, [inviterId])
+            if (it.length && String(it[0].tenant_id) === String(me[0]?.tenant_id)) {
+              return res.status(409).json({ error: '같은 회사 직원입니다. 주소록에서 바로 대화하세요.', code: 'SAME_TENANT' })
+            }
+            const roomId = await connectInvitedMember(inviterId, meId)
+            await query(
+              `UPDATE external_invites SET use_count = use_count + 1, used_at = NOW(), status='used' WHERE token=$1`,
+              [token]
+            ).catch(() => {})
+            sendToUser(inviterId, { type: 'external_invite_updated', id: miv.id, status: 'used' })
+            return res.json({ ok: true, roomId, joined: true, member: true, connected: true })
+          }
+        }
+
         if (!miv.room_id)
           return res.status(400).json({ error: '참여할 방 정보가 없습니다.' })
 
@@ -6214,7 +7002,8 @@ app.get('/api/rooms/:roomId/messages', auth, async (req, res) => {
               file_size AS "fileSize", file_url AS "fileUrl",
               channel_id AS "channelId", created_at AS "createdAt",
               COALESCE(is_deleted, FALSE) AS "isDeleted",
-              deleted_at AS "deletedAt", deleted_by AS "deletedBy"
+              deleted_at AS "deletedAt", deleted_by AS "deletedBy",
+              edited_at AS "editedAt"
        FROM messages
        WHERE room_id=$1
          AND created_at >= $2
@@ -6248,6 +7037,35 @@ app.get('/api/rooms/:roomId/messages', auth, async (req, res) => {
     res.json(_list);
   } catch (e) { log.error('[messages]', e); res.status(500).json({ error:'서버 오류' }); }
 });
+
+// ── [NEW 2026-10-01] GET /api/rooms/:roomId/messages/first — 내가 볼 수 있는 첫 메시지 id ──
+//   대화창 '맨 위로' 버튼용. 가시 범위(joined_at)는 messages / around 와 동일 기준.
+app.get('/api/rooms/:roomId/messages/first', auth, async (req, res) => {
+  try {
+    const { roomId } = req.params
+    const { rows: member } = await query(
+      `SELECT joined_at FROM (
+         SELECT rm.joined_at FROM room_members rm WHERE rm.room_id=$1 AND rm.user_id=$2
+         UNION ALL
+         SELECT rlh.left_at AS joined_at FROM room_left_history rlh
+           WHERE rlh.room_id=$1 AND rlh.user_id=$2
+       ) _jt
+       ORDER BY joined_at DESC
+       LIMIT 1`,
+      [roomId, req.user.id]
+    )
+    if (!member.length) return res.status(403).json({ error: '접근 권한 없음' })
+    const { rows } = await query(
+      `SELECT id FROM messages WHERE room_id=$1 AND created_at >= $2
+        ORDER BY created_at ASC, id ASC LIMIT 1`,
+      [roomId, member[0].joined_at]
+    )
+    res.json({ id: rows[0]?.id || null })
+  } catch (e) {
+    log.error('[messages/first]', e)
+    res.status(500).json({ error: '서버 오류' })
+  }
+})
 
 // ── GET /api/rooms/:roomId/messages/around/:messageId — 특정 메시지 주변 구간 ──
 // [NEW 2026-08-07] 검색 결과 클릭 시 그 지점으로 '점프'하기 위한 구간 로드(카카오톡 방식).
@@ -6284,7 +7102,8 @@ app.get('/api/rooms/:roomId/messages/around/:messageId', auth, async (req, res) 
               file_size AS "fileSize", file_url AS "fileUrl",
               channel_id AS "channelId", created_at AS "createdAt",
               COALESCE(is_deleted, FALSE) AS "isDeleted",
-              deleted_at AS "deletedAt", deleted_by AS "deletedBy"`
+              deleted_at AS "deletedAt", deleted_by AS "deletedBy",
+              edited_at AS "editedAt"`
 
     // 대상 포함 이전(내림차순으로 뽑아 뒤집는다) / 대상 이후
     const older = await query(
@@ -6355,7 +7174,8 @@ app.get('/api/rooms/:roomId/messages/search', auth, async (req, res) => {
               file_size AS "fileSize", file_url AS "fileUrl",
               channel_id AS "channelId", created_at AS "createdAt",
               COALESCE(is_deleted, FALSE) AS "isDeleted",
-              deleted_at AS "deletedAt", deleted_by AS "deletedBy"
+              deleted_at AS "deletedAt", deleted_by AS "deletedBy",
+              edited_at AS "editedAt"
          FROM messages
         WHERE room_id = $1
           AND created_at >= $2
@@ -7430,6 +8250,71 @@ app.post('/api/call/reject-token', async (req, res) => {
 //   → 나갔다 다시 들어오면 "OOO님이 나갔습니다" 한 줄만 보이고 이력이 사라지는 문제.
 //   이 함수는 대상 유저의 joined_at 을 방 시작 시점으로 되돌리고 left_at 바닥값을 제거해
 //   전체 이력이 다시 보이도록 한다.
+// [p3 2026-10-01] 회원 초대 연결 — 초대자 ↔ 회원 양방향 친구(accepted) + 1:1 방 즉시 활성.
+//   기존 1:1 방(나간 이력 포함)이 있으면 재사용·이력 복원, 없으면 신규 생성(created_by NULL).
+async function connectInvitedMember(inviterId, memberId) {
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    for (const [a, b] of [[inviterId, memberId], [memberId, inviterId]]) {
+      const { rowCount } = await client.query(
+        `UPDATE contact_requests SET status='accepted', responded_at=now()
+          WHERE from_user_id=$1 AND to_user_id=$2`, [a, b])
+      if (!rowCount) {
+        await client.query(
+          `INSERT INTO contact_requests (from_user_id, to_user_id, status, responded_at)
+           SELECT $1,$2,'accepted',now()
+            WHERE NOT EXISTS (SELECT 1 FROM contact_requests WHERE from_user_id=$1 AND to_user_id=$2)`,
+          [a, b])
+      }
+    }
+    const { rows: ex } = await client.query(
+      `SELECT r.id FROM rooms r
+        WHERE r.type='direct'
+          AND EXISTS (SELECT 1 FROM (SELECT user_id FROM room_members WHERE room_id=r.id
+                                     UNION SELECT user_id FROM room_left_history WHERE room_id=r.id) p WHERE p.user_id=$1)
+          AND EXISTS (SELECT 1 FROM (SELECT user_id FROM room_members WHERE room_id=r.id
+                                     UNION SELECT user_id FROM room_left_history WHERE room_id=r.id) p WHERE p.user_id=$2)
+          AND NOT EXISTS (SELECT 1 FROM room_members rm WHERE rm.room_id=r.id AND rm.user_id NOT IN ($1,$2))
+        ORDER BY (SELECT COUNT(*) FROM messages m WHERE m.room_id=r.id) DESC, r.created_at ASC
+        LIMIT 1`, [inviterId, memberId])
+    let roomId
+    if (ex.length) {
+      roomId = ex[0].id
+      await client.query(
+        `INSERT INTO room_members (room_id, user_id) VALUES ($1,$2),($1,$3) ON CONFLICT (room_id, user_id) DO NOTHING`,
+        [roomId, inviterId, memberId])
+      await restoreHistoryOnRejoin(client, roomId, [inviterId, memberId])
+      await client.query(`UPDATE rooms SET status=NULL, created_by=NULL, active=TRUE WHERE id=$1`, [roomId])
+    } else {
+      const { rows: inv } = await client.query(`SELECT username FROM users WHERE id=$1`, [inviterId])
+      const { rows: nr } = await client.query(
+        `INSERT INTO rooms (name,type,scope,created_by) VALUES ($1,'direct','direct',NULL) RETURNING id`,
+        [inv[0]?.username || '알수없음'])
+      roomId = nr[0].id
+      await insertRoomCreatedNotice(roomId, inviterId, inv[0]?.username || '', client)
+      await client.query(`INSERT INTO room_members (room_id,user_id) VALUES ($1,$2),($1,$3)`, [roomId, inviterId, memberId])
+    }
+    await client.query(
+      `UPDATE chat_requests SET status='accepted', responded_at=NOW()
+        WHERE status='pending' AND ((requester_id=$1 AND target_id=$2) OR (requester_id=$2 AND target_id=$1))`,
+      [inviterId, memberId])
+    await client.query('COMMIT')
+
+    const { rows: full } = await query(
+      `SELECT r.*, ARRAY(SELECT rm.user_id FROM room_members rm WHERE rm.room_id=r.id) AS members
+         FROM rooms r WHERE r.id=$1`, [roomId])
+    const roomNormal = { ...(full[0] || { id: roomId, type: 'direct' }), status: null }
+    sendToUser(inviterId, { type: 'room_created', room: roomNormal, isNewRequest: false })
+    sendToUser(memberId,  { type: 'room_created', room: roomNormal, isNewRequest: false })
+    log.info(`[invite/member] 회원 초대 연결 room=${roomId} inviter=${inviterId} member=${memberId}`)
+    return roomId
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {})
+    throw e
+  } finally { client.release() }
+}
+
 async function restoreHistoryOnRejoin(client, roomId, userIds) {
   const ids = (userIds || []).filter(Boolean).map(String)
   if (!ids.length) return
@@ -7775,6 +8660,24 @@ async function sendWebPushForCall(userId, payload) {
   } catch (e) { log.error('[callpush/web]', e.message) }
 }
 
+// [NEW 2026-10-01] 소리 크기(0~100) → 채널 단계 (0/25/50/75/100). NULL 이면 null(기존 채널)
+// [p25 2026-10-04] 10% 단위 단계 (0/10/…/90/100). NULL → null(기존 채널)
+function pushVolumeStep10(v) {
+  if (v === null || v === undefined) return null
+  const n = Math.max(0, Math.min(100, Number(v) || 0))
+  return Math.round(n / 10) * 10
+}
+
+function pushVolumeStep(v) {
+  if (v === null || v === undefined) return null
+  const n = Math.max(0, Math.min(100, Number(v) || 0))
+  if (n === 0) return 0
+  if (n < 38) return 25
+  if (n < 63) return 50
+  if (n < 88) return 75
+  return 100
+}
+
 async function sendPush(userId, payload, opts = {}) {
   // [FIX 2026-07-08] opts.onlyPlatforms: 지정 시 해당 플랫폼(FCM)에만 발송(+web 미포함 시 웹푸시 skip).
   const _onlyPlats = Array.isArray(opts.onlyPlatforms) && opts.onlyPlatforms.length ? opts.onlyPlatforms : null
@@ -7844,6 +8747,31 @@ async function sendPush(userId, payload, opts = {}) {
       // [2026-06-12] 통화 푸시는 data-only(알림 블록 없음) + 고우선순위로 보내야
       //   Flutter 백그라운드 핸들러가 직접 CallKit 수신화면을 띄울 수 있다. 그 외는 기존 알림 방식.
       const isCall = payload.type === 'call'
+      // [NEW 2026-10-01] Android 백그라운드 알림 소리 크기 — 사용자 설정 단계별 채널.
+      //   앱이 at_chat_v2(100%) / _75 / _50 / _25 / _0(무음) 채널과 allam_75/50/25 사운드를 만든다.
+      //   push_volume NULL(구버전 앱·미동기화)은 기존 at_chat_v2 그대로.
+      let _ch = 'at_chat_v2', _snd = 'allam', _iosSnd = 'allam.caf'
+      if (!isCall) {
+        try {
+          const { rows: _pv } = await query(`SELECT push_volume, push_ch_ver FROM users WHERE id=$1`, [userId])
+          // [p24] 앱이 알려준 채널 세대 사용 (v3 = 알림음 보존 빌드에서 재생성된 채널)
+          // [p25] v4 = 10% 단위 채널(at_chat_v4_10 ~ _90). v3 이하는 기존 25% 단위.
+          const _ver = Number(_pv[0]?.push_ch_ver) || 0
+          const _chBase = _ver >= 4 ? 'at_chat_v4' : _ver >= 3 ? 'at_chat_v3' : 'at_chat_v2'
+          _ch = _chBase
+          const step = _ver >= 4 ? pushVolumeStep10(_pv[0]?.push_volume) : pushVolumeStep(_pv[0]?.push_volume)
+          if (step != null && step < 100) {
+            _ch  = `${_chBase}_${step}`
+            _snd = step === 0 ? null : `allam_${step}`
+            // [NEW 2026-10-01] iOS — 번들의 allam_75/50/25.caf. 0% 는 사운드 없음.
+            //   단계 파일이 포함된 iOS 앱이 배포(심사 통과)된 뒤 IOS_PUSH_VOLUME_STEPS=1 로 켠다.
+            //   (파일 없는 구버전 앱에 지정하면 iOS 기본 알림음이 울림)
+            if (process.env.IOS_PUSH_VOLUME_STEPS === '1') {
+              _iosSnd = step === 0 ? null : `allam_${step}.caf`
+            }
+          }
+        } catch (_) {}
+      }
       const message = {
         tokens,
         ...(isCall ? {} : {
@@ -7878,8 +8806,8 @@ async function sendPush(userId, payload, opts = {}) {
           priority: 'high',
           ...(isCall ? {} : {
             notification: {
-              channelId: 'at_chat_v2',    // 앱(local_notification_service)이 생성하는 채널과 동일해야 함
-              sound:     'allam',         // res/raw/allam (확장자 없이) — 채널 미존재 단말 fallback
+              channelId: _ch,             // 앱(local_notification_service)이 생성하는 채널과 동일해야 함
+              ...(_snd ? { sound: _snd } : {}),   // res/raw/allam* (확장자 없이) — 채널 미존재 단말 fallback
               tag:       payload.tag,
             },
           }),
@@ -7901,7 +8829,7 @@ async function sendPush(userId, payload, opts = {}) {
               },
               payload: {
                 aps: {
-                  sound: 'allam.caf',       // iOS 번들의 allam.caf (확장자 포함)
+                  ...(_iosSnd ? { sound: _iosSnd } : {}),   // iOS 번들의 allam*.caf (확장자 포함)
                   'mutable-content': 1,
                 },
               },
@@ -8730,6 +9658,14 @@ wss.on('connection', (ws, req, cookieToken) => {
             try { ws.close() } catch {}
             return
           }
+          // [NEW 2026-09-13] 소속 회원사(테넌트) 비활성 → 사용 제한 화면으로 유도
+          if (_authRow && _authRow.tenant_active === false) {
+            log.warn(`[WS] 인증 거부(비활성 회원사): ${d.id} tenant=${_authRow.tenant_name}`)
+            ws.send(JSON.stringify({ type:'auth_error', reason:'tenant_inactive',
+              tenantName: _authRow.tenant_name || '' }))
+            try { ws.close() } catch {}
+            return
+          }
           if (_authRow && isTokenRevoked(d, _authRow)) {
             log.warn(`[WS] 인증 거부(폐기된 토큰): ${d.id}`)
             ws.send(JSON.stringify({ type:'force_logout', reason:'다시 로그인해주세요.' }))
@@ -8937,6 +9873,18 @@ wss.on('connection', (ws, req, cookieToken) => {
           const otherUserId = rInfo[0].other_user_id
           if (!otherUserId) break
 
+          // [p3 2026-10-01] 자동수락 정책 — 요청 발송 대신 방을 즉시 정상화 (구버전 클라이언트 호환)
+          if (true) {
+            await query(`UPDATE rooms SET status=NULL, created_by=NULL, active=TRUE WHERE id=$1`, [data.roomId]).catch(() => {})
+            await query(
+              `UPDATE chat_requests SET status='accepted', responded_at=NOW()
+                WHERE status='pending' AND ((requester_id=$1 AND target_id=$2) OR (requester_id=$2 AND target_id=$1))`,
+              [sess.userId, otherUserId]
+            ).catch(() => {})
+            broadcast(data.roomId, { type: 'room_status_changed', roomId: data.roomId, status: null })
+            break
+          }
+
           const { rows: wsSenderChk } = await query('SELECT id FROM users WHERE id=$1 LIMIT 1', [sess.userId])
           if (!wsSenderChk.length) break
 
@@ -9068,10 +10016,14 @@ wss.on('connection', (ws, req, cookieToken) => {
 
         // [Fix Bug1] 외부 테넌트 pending_sent 방: 첫 메시지 전송 시 상대방에게 요청 발송
         if (roomInfo.length && roomInfo[0].type === 'direct' && roomInfo[0].other_user_id) {
+          // [FIX 2026-10-01 p2] status 미확인으로 '활성 방'에서도 첫 메시지 때 1:1 요청이 발송되던 문제.
+          //   (자동수락 정책 — 활성 방은 요청 대상 아님. 남은 created_by 는 정리)
           const { rows: roomStatus } = await query(
-            `SELECT created_by FROM rooms WHERE id=$1`, [data.roomId]
+            `SELECT created_by, status FROM rooms WHERE id=$1`, [data.roomId]
           );
-          if (roomStatus.length && roomStatus[0].created_by === sess.userId) {
+          if (roomStatus.length && roomStatus[0].created_by === sess.userId && roomStatus[0].status == null) {
+            query(`UPDATE rooms SET created_by=NULL WHERE id=$1 AND status IS NULL`, [data.roomId]).catch(() => {})
+          } else if (roomStatus.length && roomStatus[0].created_by === sess.userId) {
             // pending_sent 상태 — 첫 메시지 전송이므로 B에게 요청 알림 발송
             const { rows: targetInfo } = await query(
               `SELECT u.tenant_id FROM users u WHERE u.id=$1`, [roomInfo[0].other_user_id]
@@ -10537,7 +11489,7 @@ app.get('/api/rooms/:roomId/members', auth, async (req, res) => {
         avatarUrl: r.avatar_base64 || null,
         tenantId: r.tenant_id, tenantName: r.tenant_name,
         joinedAt: r.joined_at,
-        aliasSeq: r.alias_seq||0, memberType: r.member_type||1,
+        aliasSeq: r.alias_seq||0, memberType: r.member_type ?? 1,
       })),
       pendingIds,
     })
@@ -11142,9 +12094,26 @@ app.delete('/api/rooms/:roomId/members/me', auth, async (req, res) => {
   const { roomId } = req.params
   try {
     // 방 정보 먼저 조회 (type + 요청자 여부 확인)
-    const { rows: roomRows } = await query('SELECT type, created_by FROM rooms WHERE id=$1', [roomId])
+    const { rows: roomRows } = await query('SELECT type, created_by, is_self FROM rooms WHERE id=$1', [roomId])
     if (!roomRows.length) return res.status(404).json({ error: '방을 찾을 수 없습니다' })
+    if (roomRows[0].is_self) return res.status(403).json({ error: '나와의 채팅은 나갈 수 없습니다' })
     const roomType = roomRows[0].type
+
+    // [NEW 2026-09-16] 시스템 계정과의 1:1 방은 나갈 수 없다(차단 규칙과 짝).
+    //   그룹방은 시스템 계정이 끼어 있어도 기존대로 나갈 수 있다.
+    if (roomType === 'direct') {
+      const { rows: sysPeer } = await query(
+        `SELECT 1 FROM room_members rm
+           JOIN users u   ON u.id = rm.user_id
+           JOIN tenants t ON t.id = u.tenant_id
+          WHERE rm.room_id = $1 AND rm.user_id != $2 AND t.member_type = 0
+          LIMIT 1`,
+        [roomId, req.user.id]
+      )
+      if (sysPeer.length) {
+        return res.status(403).json({ error: '시스템 계정과의 대화는 나갈 수 없습니다' })
+      }
+    }
 
     // ── [NEW] pending_sent 상태에서 요청자(A)가 나가는 경우 → 요청 취소 처리 ──
     if (roomType === 'direct' && roomRows[0].created_by === req.user.id) {
@@ -11544,6 +12513,47 @@ async function _ensureMessageSoftDelete() {
   await query(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS deleted_at  TIMESTAMPTZ`).catch(()=>{})
   await query(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS deleted_by  UUID`).catch(()=>{})
   await query(`CREATE INDEX IF NOT EXISTS idx_messages_is_deleted ON messages(is_deleted) WHERE is_deleted=TRUE`).catch(()=>{})
+  // [NEW 2026-09-15] 보낸 메시지 편집 — edited_at 은 '수정됨' 표시용 마지막 수정 시각.
+  //   [경고] messages.content 는 편집으로 덮어써진다. 원본은 아래 message_edits 에만 남으므로
+  //          이 테이블은 감사/기록보존 대상이다. 절대 편집/삭제 API 에서 지우지 말 것.
+  await query(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS edited_at TIMESTAMPTZ`).catch(()=>{})
+  await query(`CREATE TABLE IF NOT EXISTS message_edits (
+                 id          BIGSERIAL   PRIMARY KEY,
+                 message_id  UUID        NOT NULL,
+                 room_id     UUID,
+                 editor_id   UUID,
+                 old_content TEXT,
+                 new_content TEXT,
+                 edited_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+               )`).catch(()=>{})
+  await query(`CREATE INDEX IF NOT EXISTS idx_message_edits_msg ON message_edits(message_id, edited_at)`).catch(()=>{})
+
+  // [NEW 2026-09-16] 친구추가 자동승인 전환 — 남아 있던 pending 관계를 1회만 삭제한다.
+  //   승인해 줄 흐름이 사라졌으므로 대기 행을 남겨두면 '추가완료'로 보이면서 주소록에는
+  //   없는 상태가 계속된다. 관계 자체를 지워 다시 추가하면 즉시 accepted 가 되게 한다.
+  //   [경고] 매 기동마다 돌리면 autoAccept:false 로 일부러 만든 pending 까지 지워버린다.
+  //          그래서 아래 마커 테이블로 단 한 번만 실행한다. 마커를 지우면 다시 돈다.
+  await query(`CREATE TABLE IF NOT EXISTS app_migration_marks (
+                 name       TEXT PRIMARY KEY,
+                 applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+               )`).catch(()=>{})
+  try {
+    const { rows: mark } = await query(
+      `SELECT 1 FROM app_migration_marks WHERE name='contact_pending_purge_20260916'`
+    )
+    if (!mark.length) {
+      const { rowCount: del } = await query(
+        `DELETE FROM contact_requests WHERE status='pending'`
+      )
+      await query(
+        `INSERT INTO app_migration_marks (name) VALUES ('contact_pending_purge_20260916')
+         ON CONFLICT DO NOTHING`
+      )
+      log.info(`[migrate] contact_requests pending 삭제 ${del}건`)
+    }
+  } catch (e) {
+    log.warn('[migrate] contact pending 삭제 실패:', e.message)
+  }
   // [NEW 2026-06-30] 방별 알림 음소거 — 우측 패널 '알림 설정' 스위치 영구화 (room_members.notify_muted)
   await query(`ALTER TABLE room_members ADD COLUMN IF NOT EXISTS notify_muted BOOLEAN NOT NULL DEFAULT FALSE`).catch(()=>{})
   // [NEW 2026-07-12] 채팅방 즐겨찾기 — 목록 상단 고정 + '즐겨찾기 순' 정렬 (브라우저/Flutter 공통 동기화)
@@ -11553,11 +12563,20 @@ async function _ensureMessageSoftDelete() {
   //   · active=FALSE : 비활성(마지막 멤버가 나감) — 목록에서 숨김, 데이터는 보존(관리자/감사용)
   //   ※ rooms.status 는 pending/closed 등 요청 흐름에 이미 쓰여 CHECK 제약이 있을 수 있어 별도 컬럼 사용.
   await query(`ALTER TABLE rooms ADD COLUMN IF NOT EXISTS active BOOLEAN NOT NULL DEFAULT TRUE`).catch(()=>{})
+  // [p3 2026-10-01] 파트너 초대 거절 시각 (status CHECK 제약 영향 없도록 별도 컬럼)
+  await query(`ALTER TABLE external_invites ADD COLUMN IF NOT EXISTS declined_at TIMESTAMPTZ`).catch(()=>{})
   // [NEW 2026-07-06] 방 프로필 이미지 (Base64 Data URL) — 그룹방 커스텀 아바타
   await query(`ALTER TABLE rooms ADD COLUMN IF NOT EXISTS avatar_base64 TEXT`).catch(()=>{})
+  // [NEW] 나와의 채팅방 — 멤버가 본인뿐인 direct 방. 사용자당 1개.
+  await query(`ALTER TABLE rooms ADD COLUMN IF NOT EXISTS is_self BOOLEAN NOT NULL DEFAULT FALSE`).catch(()=>{})
+  await query(`CREATE UNIQUE INDEX IF NOT EXISTS uq_rooms_self_owner ON rooms(created_by) WHERE is_self = TRUE`).catch(()=>{})
   // [NEW 2026-07-02] 알림 발신자 플래그 — 이 플래그 켜진 계정이 멤버면 방이 봇방(알림 카드)으로 렌더.
   //   /api/sendmsg 발신 계정은 getNotifySenderId 에서 자동으로 TRUE 세팅. 기존 발신자는 시드.
   await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_notify_sender BOOLEAN NOT NULL DEFAULT FALSE`).catch(()=>{})
+  // [NEW 2026-10-01] 모바일 '엣셋톡 소리 크기' — 백그라운드 푸시 채널 단계 선택용 (NULL = 미동기화 → 100%)
+  await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS push_volume SMALLINT`).catch(()=>{})
+  // [p24 2026-10-04] 앱이 만든 Android 알림 채널 세대 (2 = at_chat_v2*, 3 = at_chat_v3*). NULL = 구버전 → v2
+  await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS push_ch_ver SMALLINT`).catch(()=>{})
   await query(`UPDATE users SET is_notify_sender=TRUE
                WHERE is_notify_sender=FALSE
                  AND LOWER(email) IN ('alimtalk@system.talk','erp@k-fs.co.kr','assettalk@k-fs.co.kr')`).catch(()=>{})
@@ -13113,6 +14132,86 @@ app.delete('/api/messages/:id', auth, async (req, res) => {
   }
 })
 
+// ── PATCH /api/messages/:id — 내가 보낸 텍스트 메시지 편집 ──
+// [NEW 2026-09-15]
+//   · 본인 메시지 / 텍스트(msg_type='text') / 미삭제 건만 허용. 시간 제한 없음, 읽음 이후에도 허용.
+//   · [경고] 원본 보존 의무 — content 를 덮어쓰기 전에 반드시 message_edits 에 old_content 를 남긴다.
+//            이 INSERT 가 실패하면 편집 자체를 중단한다(트랜잭션).
+// ── [NEW 2026-10-01] PUT /api/me/push-volume — 모바일 '엣셋톡 소리 크기' 동기화 ──
+app.put('/api/me/push-volume', auth, async (req, res) => {
+  try {
+    const v = Math.round(Number(req.body?.volume))
+    if (!Number.isFinite(v) || v < 0 || v > 100) return res.status(400).json({ error: 'volume 은 0~100' })
+    // [p24] 앱 채널 세대 (없으면 기존값 유지)
+    const cv = Number.isFinite(Number(req.body?.channelVer)) ? Math.round(Number(req.body.channelVer)) : null
+    await query(`UPDATE users SET push_volume=$2, push_ch_ver=COALESCE($3, push_ch_ver) WHERE id=$1`,
+      [req.user.id, v, cv])
+    res.json({ ok: true, volume: v, step: (cv ?? 0) >= 4 ? pushVolumeStep10(v) : pushVolumeStep(v) })
+  } catch (e) {
+    log.error('[me/push-volume]', e)
+    res.status(500).json({ error: '서버 오류' })
+  }
+})
+
+app.patch('/api/messages/:id', auth, async (req, res) => {
+  const msgId  = req.params.id
+  const userId = req.user.id
+  const next   = typeof req.body?.content === 'string' ? req.body.content.trim() : ''
+  if (!next) return res.status(400).json({ error: '내용이 비어 있습니다' })
+  if (next.length > 5000) return res.status(400).json({ error: '내용이 너무 깁니다' })
+  try {
+    const { rows } = await query(
+      `SELECT id, room_id, sender_id, msg_type, content, COALESCE(is_deleted,FALSE) AS is_deleted
+         FROM messages WHERE id=$1`, [msgId]
+    )
+    if (!rows.length) return res.status(404).json({ error: '메시지를 찾을 수 없습니다' })
+    const m = rows[0]
+    if (m.sender_id !== userId)   return res.status(403).json({ error: '본인 메시지만 편집할 수 있습니다' })
+    if (m.is_deleted)             return res.status(409).json({ error: '삭제된 메시지입니다' })
+    if (m.msg_type !== 'text')    return res.status(400).json({ error: '텍스트 메시지만 편집할 수 있습니다' })
+    if (m.content === next)       return res.json({ ok: true, unchanged: true })
+
+    const roomId = m.room_id
+    let editedAt
+    const client = await pool.connect()
+    try {
+      await client.query('BEGIN')
+      await client.query(
+        `INSERT INTO message_edits (message_id, room_id, editor_id, old_content, new_content)
+         VALUES ($1,$2,$3,$4,$5)`,
+        [msgId, roomId, userId, m.content, next]
+      )
+      const { rows: up } = await client.query(
+        `UPDATE messages SET content=$2, edited_at=NOW() WHERE id=$1 RETURNING edited_at`,
+        [msgId, next]
+      )
+      await client.query('COMMIT')
+      editedAt = up[0]?.edited_at
+    } catch (e) {
+      await client.query('ROLLBACK').catch(()=>{})
+      throw e
+    } finally {
+      client.release()
+    }
+
+    // ── 같은 방 모든 접속자에게 편집 브로드캐스트 ──
+    broadcast(roomId, {
+      type: 'msg_edited',
+      messageId: msgId,
+      msgId,                 // 하위호환 (msg_deleted 와 동일 규약)
+      roomId,
+      content: next,
+      editedAt,
+      editedBy: userId,
+    })
+
+    res.json({ ok: true, content: next, editedAt })
+  } catch (e) {
+    log.error('[messages/edit]', e.message)
+    res.status(500).json({ error: '편집 실패' })
+  }
+})
+
 app.delete('/api/notes/:id', auth, async (req, res) => {
   try {
     const { rows } = await query(
@@ -13637,6 +14736,14 @@ function getPolicy(fromType, toType) {
   // 이전 코드는 null 시 전체 allow 로 fallback → 정책 무력화 위험이 있었음
   if (!_policyCacheReady || !_policyCache) {
     return { allow_direct: false, allow_group: false, allow_note: false, allow_record: false }
+  }
+  // [NEW 2026-09-17] 시스템 계정(member_type=0)은 접근정책 대상이 아니다 — 대화/쪽지/그룹 전체 허용.
+  //   group_access_policies 에는 from_type=0, to_type=0 행이 아예 없어서 기본값 deny 에 걸린다.
+  //   그 결과 '사용자↔관리자 대화·쪽지 허용' 규칙이 서버 단에서 막히고 있었다.
+  //   [경고] allow_record 는 의도적으로 false 로 둔다. 시스템 계정과는 통화가 없고,
+  //          녹취 허용을 여기서 임의로 켜면 RMS 보존 정책과 어긋난다.
+  if (Number(fromType) === 0 || Number(toType) === 0) {
+    return { allow_direct: true, allow_group: true, allow_note: true, allow_record: false }
   }
   const key = `${fromType}:${toType}`
   return _policyCache.get(key) || { allow_direct: false, allow_group: false, allow_note: false, allow_record: false }
@@ -14863,6 +15970,24 @@ app.post('/api/blocks', auth, async (req, res) => {
   if (!targetUserId) return res.status(400).json({ error: '차단 대상을 입력하세요' })
   if (targetUserId === req.user.id) return res.status(400).json({ error: '자기 자신을 차단할 수 없습니다' })
   try {
+    // [NEW 2026-09-16] 시스템 계정(관리자·알림)은 차단 대상이 아니다.
+    //   모든 사용자에게 열려 있어야 하는 계정이라 관계를 끊을 수단을 두지 않는다.
+    //   [경고] 화면에서 버튼을 비활성화해도 API 는 직접 호출될 수 있어 여기서도 막는다.
+    const { rows: tgt } = await query(
+      `SELECT t.member_type FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE u.id=$1 LIMIT 1`,
+      [targetUserId]
+    )
+    if (Number(tgt[0]?.member_type) === 0) {
+      return res.status(403).json({ error: '시스템 계정은 차단할 수 없습니다' })
+    }
+    // 반대 방향 — 시스템 계정이 일반 사용자를 차단하는 것도 막는다.
+    const { rows: me } = await query(
+      `SELECT t.member_type FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE u.id=$1 LIMIT 1`,
+      [req.user.id]
+    )
+    if (Number(me[0]?.member_type) === 0) {
+      return res.status(403).json({ error: '시스템 계정은 차단 기능을 사용할 수 없습니다' })
+    }
     await query(
       `INSERT INTO user_blocks (blocker_id, blocked_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
       [req.user.id, targetUserId]
