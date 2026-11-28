@@ -268,7 +268,8 @@ module.exports = function registerTenantHistory(deps, ta) {
           requester: { id: r.requester_id, name: userDisplayName(r.q_name, r.q_alias || 0) },
           approver: r.approver_id ? { id: r.approver_id, name: userDisplayName(r.a_name, r.a_alias || 0) } : null,
           isMine: r.requester_id === req.ta.userId,
-          canDecide: r.status === 'pending' && r.requester_id !== req.ta.userId,
+          canDecide: r.status === 'pending' && (r.requester_id !== req.ta.userId || ac[0].n <= 1),   // 담당자 1명뿐이면 본인 승인 허용
+          selfDecide: r.status === 'pending' && r.requester_id === req.ta.userId && ac[0].n <= 1,
           canView: r.status === 'approved' && r.requester_id === req.ta.userId,   // 열람 종료 후에는 상세 불가
           canEnd: r.status === 'approved' && r.requester_id === req.ta.userId,
         })),
@@ -404,11 +405,19 @@ module.exports = function registerTenantHistory(deps, ta) {
       const r = rows[0]
       if (!r) { await client.query('ROLLBACK'); return res.status(404).json({ error: '신청을 찾을 수 없습니다' }) }
       if (r.status !== 'pending') { await client.query('ROLLBACK'); return res.status(409).json({ error: '이미 처리된 신청입니다' }) }
+      let selfDecided = false   // 담당자 1명뿐인 회사의 본인 승인/반려 여부(감사 기록용)
       if (kind === 'cancel') {
         if (r.requester_id !== actor) { await client.query('ROLLBACK'); return res.status(403).json({ error: '본인 신청만 취소할 수 있습니다' }) }
         await client.query(`UPDATE tenant_history_requests SET status='cancelled', decided_at=NOW() WHERE id=$1`, [r.id])
       } else {
-        if (r.requester_id === actor) { await client.query('ROLLBACK'); return res.status(403).json({ error: '본인 신청은 다른 담당자가 승인해야 합니다' }) }
+        if (r.requester_id === actor) {
+          // [POLICY] 이중 확인이 원칙. 단, 회사의 활성 담당자가 1명뿐이면 본인 승인을 허용하고 감사 기록에 남긴다.
+          const { rows: cnt } = await client.query(
+            `SELECT COUNT(*)::int AS n FROM tenant_admins ta JOIN users u ON u.id = ta.user_id
+              WHERE ta.tenant_id=$1 AND ta.revoked_at IS NULL AND u.is_active AND u.tenant_id = ta.tenant_id`, [tenantId])
+          if (cnt[0].n > 1) { await client.query('ROLLBACK'); return res.status(403).json({ error: '본인 신청은 다른 담당자가 승인해야 합니다' }) }
+          selfDecided = true
+        }
         if (kind === 'approve') {
           await client.query(
             `UPDATE tenant_history_requests SET status='approved', approver_id=$2, decided_at=NOW(), decision_note=$3,
@@ -420,7 +429,7 @@ module.exports = function registerTenantHistory(deps, ta) {
         }
       }
       await audit(client, { tenantId, actorId: actor, action: `history.${kind}`, targetId: r.target_user_id,
-                            detail: { requestId: r.id, ...(note ? { note } : {}) }, ip })
+                            detail: { requestId: r.id, ...(note ? { note } : {}), ...(selfDecided ? { selfApproved: true } : {}) }, ip })
       await logEvent(client, { requestId: r.id, tenantId, actorId: actor, event: kind,
                                detail: kind === 'approve' ? { days: VIEW_DAYS, ...(note ? { note } : {}) } : (note ? { note } : null), ip })
       await client.query('COMMIT')

@@ -2,12 +2,12 @@
 // [NEW 2026-11-24] 고객사(ERP 회원사) 관리자 화면
 //   진입: 일반 로그인 → 프로필 메뉴 '관리자 화면' → 비밀번호 재확인 → 이 화면
 //   원칙: 인사정보(입사/퇴사/이름/이메일/비밀번호)는 ERP 기준 — 조회만.
-//         톡 사용 설정(잠금 해제, 강제 로그아웃, 외부공개, 파트너 연결, 담당자)만 변경.
+//         톡 사용 설정(잠금 해제, 외부공개, 파트너 연결, 담당자)만 변경.
 //   디자인: assetMail 메일관리자 화면과 같은 체계(남색 사이드바 · 청회색 바탕 · 흰 카드) — ./tenantAdmin/ui.jsx
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  Home, Users, RefreshCcw, Handshake, Building2, UserCog, Archive, History, Lock, Unlock, Power,
+  Home, Users, RefreshCcw, Handshake, Building2, UserCog, Archive, History, Lock, Unlock,
   Menu, X, ChevronDown, Shield, ArrowLeft, Calendar, UserCheck, UserX, Moon, UserPlus, AlertTriangle, CheckCircle2,
 } from 'lucide-react'
 import { tenantAdminAPI, taSession, TA_SESSION_EVENT } from '../api/tenantAdminApi'
@@ -112,6 +112,43 @@ function Row({ k, v, last }) {
 
 // ── 2. 구성원 ──────────────────────────────────────────────────
 const STATUS_TABS = [['all', '전체'], ['active', '재직'], ['inactive', '퇴사(비활성)'], ['locked', '잠김'], ['dormant', '30일 미접속']]
+// 상태 필터 — 알림 배너 형태(색·건수 표시, 클릭하면 필터)
+const STATUS_BANNERS = [
+  { key: 'all',      label: '전체',         icon: Users,     cnt: 'total',    c: { bg: '#eff6ff', bd: '#bfdbfe', tx: '#1e3a8a', on: '#2563eb' } },
+  { key: 'active',   label: '재직',         icon: UserCheck, cnt: 'active',   c: { bg: '#ecfdf5', bd: '#a7f3d0', tx: '#065f46', on: '#059669' } },
+  { key: 'inactive', label: '퇴사·비활성',  icon: UserX,     cnt: 'inactive', c: { bg: '#f3f4f6', bd: '#d1d5db', tx: '#374151', on: '#4b5563' } },
+  { key: 'locked',   label: '잠김',         icon: Lock,      cnt: 'locked',   c: { bg: '#fef2f2', bd: '#fecaca', tx: '#991b1b', on: '#dc2626' } },
+  { key: 'dormant',  label: '30일 미접속',  icon: Moon,      cnt: 'dormant30',c: { bg: '#fffbeb', bd: '#fcd34d', tx: '#92400e', on: '#d97706' } },
+]
+function StatusBanners({ status, counts, onSelect }) {
+  return (
+    <>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
+        {STATUS_BANNERS.map(b => {
+          const on = status === b.key, Icon = b.icon
+          return (
+            <button key={b.key} type="button" onClick={() => onSelect(b.key)}
+              style={{ textAlign: 'left', cursor: 'pointer', padding: '10px 14px', borderRadius: 10, fontFamily: T.font,
+                background: b.c.bg, color: b.c.tx, border: on ? `2px solid ${b.c.on}` : `1px solid ${b.c.bd}`,
+                boxShadow: on ? `0 0 0 3px ${b.c.on}22` : 'none' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 500 }}><Icon size={15} />{b.label}</div>
+              <div style={{ fontSize: 22, fontWeight: 600, marginTop: 2, fontFamily: T.num }}>
+                {counts ? (counts[b.cnt] ?? 0).toLocaleString() : '–'}<span style={{ fontSize: 11, fontWeight: 400, marginLeft: 3 }}>명</span>
+              </div>
+            </button>
+          )
+        })}
+      </div>
+      {counts?.locked > 0 && status !== 'locked' && (
+        <Notice tone="dang">
+          <AlertTriangle size={13} style={{ verticalAlign: '-2px', marginRight: 4 }} />
+          잠긴 계정이 <b>{counts.locked}명</b> 있습니다. 목록에서 잠금 해제할 수 있습니다.{' '}
+          <a href="#" onClick={(e) => { e.preventDefault(); onSelect('locked') }} style={{ color: 'inherit', textDecoration: 'underline' }}>잠김만 보기</a>
+        </Notice>
+      )}
+    </>
+  )
+}
 function Members({ initialStatus, toast }) {
   const [status, setStatus] = useState(initialStatus || 'all')
   const [q, setQ] = useState(''), [qApplied, setQApplied] = useState('')
@@ -119,6 +156,10 @@ function Members({ initialStatus, toast }) {
   const [data, setData] = useState(null)
   const [busy, setBusy] = useState(null)
   const [roomsOf, setRoomsOf] = useState(null)   // { user, kind } — 대화방 뱃지 팝업
+  const [counts, setCounts] = useState(null)      // 상태별 인원(대시보드 API) — 배너 표시용
+
+  const loadCounts = useCallback(() => { tenantAdminAPI.dashboard().then(d => setCounts(d.members)).catch(() => {}) }, [])
+  useEffect(() => { loadCounts() }, [loadCounts])
 
   const load = useCallback(() => {
     tenantAdminAPI.users({ status, q: qApplied, page, limit: 50 }).then(setData).catch(e => toast(e.message, true))
@@ -128,16 +169,15 @@ function Members({ initialStatus, toast }) {
 
   const act = async (key, fn, okMsg) => {
     setBusy(key)
-    try { await fn(); toast(okMsg); load() } catch (e) { toast(e.message, true) } finally { setBusy(null) }
+    try { await fn(); toast(okMsg); load(); loadCounts() } catch (e) { toast(e.message, true) } finally { setBusy(null) }
   }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <Notice>입사·퇴사·이름·이메일·비밀번호는 <b>ERP 인사정보 기준</b>으로 자동 반영되며 여기서는 변경할 수 없습니다.
         비밀번호는 ERP에서 변경하면 다음 동기화 때 반영됩니다.</Notice>
+      <StatusBanners status={status} counts={counts} onSelect={(k) => { setStatus(k); setPage(1) }} />
       <FilterCard>
-        <Label>상태</Label>
-        <Seg items={STATUS_TABS} value={status} onChange={(k) => { setStatus(k); setPage(1) }} />
         <SearchBox value={q} onChange={setQ} onSubmit={() => { setQApplied(q.trim()); setPage(1) }} placeholder="이름, 이메일, 사번 검색 (Enter)" />
         <span style={{ flex: 1 }} />
         <Btn kind="primary" onClick={() => { setQApplied(q.trim()); setPage(1) }}>조회</Btn>
@@ -180,16 +220,6 @@ function Members({ initialStatus, toast }) {
                   <Btn sm kind="primary" disabled={busy === 'u' + u.id}
                     onClick={() => act('u' + u.id, () => tenantAdminAPI.unlock(u.id), '잠금을 해제했습니다')}>
                     <Unlock size={12} /> 잠금 해제
-                  </Btn>
-                )}
-                {u.isActive && !u.isMe && (
-                  <Btn sm kind="del" disabled={busy === 'r' + u.id}
-                    onClick={async () => {
-                      if (!(await appConfirm({ title: '강제 로그아웃', danger: true, confirmLabel: '로그아웃',
-                        message: `${u.name} 님을 모든 기기에서 로그아웃시킬까요?\n분실·보안 사고 대응용입니다.` }))) return
-                      act('r' + u.id, () => tenantAdminAPI.revokeTokens(u.id), '모든 기기에서 로그아웃했습니다')
-                    }}>
-                    <Power size={12} /> 강제 로그아웃
                   </Btn>
                 )}
               </div>
@@ -627,7 +657,7 @@ const MENU = [
     { id: 'partners', icon: Handshake, label: '협력사' },
   ] },
   { key: 'rec', icon: Archive, title: '기록 · 요청', items: [
-    { id: 'history', icon: Archive, label: '퇴사자 열람 관리' },
+    { id: 'history', icon: Archive, label: '열람 관리' },
     { id: 'audit', icon: History, label: '작업 이력' },
   ] },
   { key: 'setup', icon: Building2, title: '설정', items: [
@@ -804,7 +834,7 @@ export default function TenantAdminPage() {
       <Sidebar page={page} go={go} tenantName={tenantName} me={me} onLeave={leave} open={sideOpen} onClose={() => setSideOpen(false)} />
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         <Header meta={meta} tenantName={tenantName} me={me} onRefresh={() => setNonce(n => n + 1)} onMenu={() => setSideOpen(true)} />
-        <main className="flex-1 overflow-y-auto" style={{ padding: '4px 24px 24px' }} key={`${page}-${nonce}`}>
+        <main className="flex-1 overflow-y-auto ta-main" style={{ padding: '4px 24px 24px' }} key={`${page}-${nonce}`}>
           {page === 'dashboard' && <Dashboard go={go} />}
           {page === 'members'   && <Members initialStatus={memberStatus} toast={toast} />}
           {page === 'hr'        && <HrSync />}

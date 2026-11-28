@@ -158,7 +158,7 @@ export const Label = ({ children }) => <span style={{ fontSize: 12, color: T.tex
 // ── 표 ────────────────────────────────────────────────────────
 export function TableCard({ title, right, head, children, empty, footer }) {
   return (
-    <div style={{ background: T.card, border: `1px solid ${T.line}`, borderRadius: T.radius, boxShadow: T.shadow, overflow: 'hidden' }}>
+    <div className="ta-grid" style={{ background: T.card, border: `1px solid ${T.line}`, borderRadius: T.radius, boxShadow: T.shadow, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
       {(title || right) && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '14px 16px' }}>
           {title && <b style={{ fontSize: 15, color: T.text }}>{title}</b>}

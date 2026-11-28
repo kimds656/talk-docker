@@ -1,5 +1,5 @@
 // 경로: client/src/pages/tenantAdmin/HistoryView.jsx
-// [NEW 2026-11-24] 고객사 관리자 — 퇴사자 대화 열람 관리
+// [NEW 2026-11-24] 고객사 관리자 — 열람 관리 (퇴사자 대화 열람)
 //   단계: 1 열람 요청 → 2 승인 처리(다른 담당자) → 3 열람(요청자만 7일) → 4 열람 종료(직접 종료 / 기간 만료)
 //   종료 후에는 상세 불가. 요청·승인·열람·키워드 검색·다운로드·종료 이벤트를 모두 이력으로 남긴다.
 //   · 열람 화면은 읽기 전용 + 워터마크(열람자·시각). 첨부는 서버 경유 다운로드(감사 기록).
@@ -34,7 +34,7 @@ function RequestForm({ onDone, onCancel, toast }) {
   }, [q])
   const submit = async () => {
     setBusy(true)
-    try { await tenantAdminAPI.createHistory(target.id, reason.trim()); toast('열람을 요청했습니다. 다른 담당자의 승인이 필요합니다.'); onDone() }
+    try { await tenantAdminAPI.createHistory(target.id, reason.trim()); toast('열람을 요청했습니다. 승인 후 열람할 수 있습니다.'); onDone() }
     catch (e) { toast(e.message, true) } finally { setBusy(false) }
   }
   const field = { fontSize: 12, fontWeight: 600, color: T.text, marginBottom: 6 }
@@ -376,7 +376,7 @@ function Viewer({ request, viewer, onBack, onEnded, toast }) {
   )
 }
 
-// ── 메인 — 퇴사자 대화 열람 관리 ──────────────────────────────
+// ── 메인 — 열람 관리 ──────────────────────────────
 const LIST_FILTER = [['active', '진행 중'], ['ended', '종료'], ['all', '전체']]
 export default function HistoryView({ toast, viewer }) {
   const [data, setData] = useState(null)
@@ -395,7 +395,7 @@ export default function HistoryView({ toast, viewer }) {
   }
   const approve = async (r) => {
     if (!(await appConfirm({ title: '2. 승인 처리', confirmLabel: '승인',
-      message: `${r.requester.name} 님의 열람 요청을 승인할까요?\n\n대상: ${r.target.name}\n사유: ${r.reason}\n\n승인 후 7일간 요청자만 열람할 수 있습니다.` }))) return
+      message: `${r.requester.name} 님의 열람 요청을 승인할까요?\n\n대상: ${r.target.name}\n사유: ${r.reason}\n\n승인 후 7일간 요청자만 열람할 수 있습니다.${r.selfDecide ? '\n\n※ 담당자가 1명뿐이라 본인 요청을 직접 승인합니다. 감사 기록에 "본인 승인"으로 남습니다.' : ''}` }))) return
     act(r.id, () => tenantAdminAPI.approveHistory(r.id), '승인했습니다')
   }
   const reject = async (r) => {
@@ -441,7 +441,7 @@ export default function HistoryView({ toast, viewer }) {
         </div>
       </Card>
       {data && data.adminCount < 2 && (
-        <Notice tone="warn">승인할 다른 담당자가 없습니다. '담당자 관리'에서 담당자를 1명 이상 더 지정해야 요청을 승인할 수 있습니다.</Notice>
+        <Notice tone="warn">담당자가 1명뿐이라 본인이 요청한 열람도 직접 승인할 수 있습니다(감사 기록에 "본인 승인"으로 남음). 이중 확인을 위해 '담당자 관리'에서 담당자를 1명 이상 더 지정하는 것을 권장합니다.</Notice>
       )}
       {mode === 'form' && <RequestForm toast={toast} onCancel={() => setMode('list')} onDone={() => { setMode('list'); load() }} />}
 

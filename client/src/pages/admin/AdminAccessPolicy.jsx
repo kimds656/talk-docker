@@ -13,7 +13,7 @@ import { adminAPI } from '../../api/adminApi'
 const TYPES = [
   { value: 1, label: 'ERP회원',  color: '#3b82f6' },
   { value: 2, label: '파트너',   color: '#7c3aed' },
-  { value: 9, label: '1회성',    color: '#f59e0b' },
+  { value: 9, label: '1회성',    color: '#b45309' },
 ]
 
 const POLICIES = ['allow_direct','allow_group','allow_note','allow_record']
@@ -130,9 +130,9 @@ export default function AdminAccessPolicy() {
         borderRadius:8 }}>
         <Info size={13} style={{ color:'#3b82f6', flexShrink:0, marginTop:1 }}/>
         <div style={{ fontSize:11.5, color:'var(--ad-muted)', lineHeight:1.7 }}>
-          <strong style={{ color:'#94a3b8' }}>행 = 발신 그룹 / 열 = 수신 그룹.</strong>
+          <strong style={{ color:'#64748b' }}>행 = 발신 그룹 / 열 = 수신 그룹.</strong>
           동일 그룹 내 허용 여부도 설정할 수 있습니다.
-          변경 후 반드시 <strong style={{ color:'#f59e0b' }}>저장</strong>을 눌러야 서버에 즉시 반영됩니다.
+          변경 후 반드시 <strong style={{ color:'#b45309' }}>저장</strong>을 눌러야 서버에 즉시 반영됩니다.
         </div>
       </div>
 
@@ -153,7 +153,7 @@ export default function AdminAccessPolicy() {
               {pKey === 'allow_record' && (
                 <span style={{ fontSize:10, color:'#7c3aed', fontWeight:400, marginLeft:6 }}>
                   영상통화 녹취 허용 여부 — 발신자(녹취하는 사람) 그룹 기준, 1:1·그룹방 공통 적용
-                  <span style={{ marginLeft:6, background:'rgba(124,58,237,0.2)', color:'#c4b5fd', fontSize:9, padding:'1px 5px', borderRadius:3, fontWeight:700 }}>NEW</span>
+                  <span style={{ marginLeft:6, background:'rgba(124,58,237,0.2)', color:'#7c3aed', fontSize:9, padding:'1px 5px', borderRadius:3, fontWeight:700 }}>NEW</span>
                 </span>
               )}
             </h3>

@@ -9,11 +9,11 @@ import { appConfirm } from '../../components/ui/AppDialog'   // 브라우저 기
 
 const PRIORITY_META = {
   0: { label: '일반', color: '#64748b', bg: 'rgba(100,116,139,0.12)' },
-  1: { label: '중요', color: '#f59e0b', bg: 'rgba(245,158,11,0.12)' },
+  1: { label: '중요', color: '#b45309', bg: 'rgba(245,158,11,0.12)' },
   2: { label: '긴급', color: '#ef4444', bg: 'rgba(239,68,68,0.12)' },
 }
 const SCOPE_META = {
-  all:    { label: '전체', color: '#22c55e' },
+  all:    { label: '전체', color: '#16a34a' },
   tenant: { label: '회원사', color: '#3b82f6' },
 }
 
@@ -185,7 +185,7 @@ function NoticeFormModal({ notice, onClose, onSave }) {
           <div style={{ display:'flex', gap:14, marginTop:4 }}>
             <label style={{
               display:'flex', alignItems:'center', gap:6, cursor:'pointer',
-              fontSize:12, color:'#a0b0cc',
+              fontSize:12, color:'#4b5563',
             }}>
               <input type="checkbox" checked={form.isActive}
                 onChange={e => setForm(p => ({ ...p, isActive: e.target.checked }))} />
@@ -193,7 +193,7 @@ function NoticeFormModal({ notice, onClose, onSave }) {
             </label>
             <label style={{
               display:'flex', alignItems:'center', gap:6, cursor:'pointer',
-              fontSize:12, color:'#a0b0cc',
+              fontSize:12, color:'#4b5563',
             }}>
               <input type="checkbox" checked={form.isPinned}
                 onChange={e => setForm(p => ({ ...p, isPinned: e.target.checked }))} />
@@ -211,7 +211,7 @@ function NoticeFormModal({ notice, onClose, onSave }) {
           <button onClick={onClose}
             style={{
               padding:'8px 16px', borderRadius:7,
-              background:'rgba(15,23,42,0.06)', color:'#a0b0cc',
+              background:'rgba(15,23,42,0.06)', color:'#4b5563',
               border:'1px solid rgba(15,23,42,0.12)',
               fontSize:12, fontFamily:'inherit', cursor:'pointer',
             }}>
@@ -292,7 +292,7 @@ export default function AdminNotices() {
             style={{
               display:'flex', alignItems:'center', gap:6,
               padding:'8px 14px', borderRadius:8,
-              background:'rgba(15,23,42,0.06)', color:'#a0b0cc',
+              background:'rgba(15,23,42,0.06)', color:'#4b5563',
               border:'1px solid rgba(15,23,42,0.12)',
               fontSize:12, fontFamily:'inherit', cursor:'pointer',
             }}>
@@ -323,7 +323,7 @@ export default function AdminNotices() {
           background:'rgba(34,197,94,0.05)', border:'1px solid rgba(34,197,94,0.18)',
         }}>
           <div style={{ fontSize:10, color:'var(--ad-muted)', marginBottom:4 }}>게시중</div>
-          <div style={{ fontSize:20, fontWeight:700, color:'#22c55e' }}>
+          <div style={{ fontSize:20, fontWeight:700, color:'#16a34a' }}>
             {list.filter(n => n.isActive).length}건
           </div>
         </div>
@@ -332,7 +332,7 @@ export default function AdminNotices() {
           background:'rgba(100,116,139,0.05)', border:'1px solid rgba(100,116,139,0.18)',
         }}>
           <div style={{ fontSize:10, color:'var(--ad-muted)', marginBottom:4 }}>중지</div>
-          <div style={{ fontSize:20, fontWeight:700, color:'#94a3b8' }}>
+          <div style={{ fontSize:20, fontWeight:700, color:'#64748b' }}>
             {list.filter(n => !n.isActive).length}건
           </div>
         </div>
@@ -341,7 +341,7 @@ export default function AdminNotices() {
           background:'rgba(245,158,11,0.05)', border:'1px solid rgba(245,158,11,0.18)',
         }}>
           <div style={{ fontSize:10, color:'var(--ad-muted)', marginBottom:4 }}>총 조회수</div>
-          <div style={{ fontSize:20, fontWeight:700, color:'#f59e0b' }}>
+          <div style={{ fontSize:20, fontWeight:700, color:'#b45309' }}>
             {list.reduce((s, n) => s + (n.viewCount || 0), 0).toLocaleString()}
           </div>
         </div>
@@ -381,12 +381,12 @@ export default function AdminNotices() {
                     {n.isActive ? (
                       <span style={{
                         fontSize:10, fontWeight:600, padding:'2px 8px', borderRadius:5,
-                        background:'rgba(34,197,94,0.12)', color:'#22c55e',
+                        background:'rgba(34,197,94,0.12)', color:'#16a34a',
                       }}>● 게시중</span>
                     ) : (
                       <span style={{
                         fontSize:10, fontWeight:600, padding:'2px 8px', borderRadius:5,
-                        background:'rgba(100,116,139,0.12)', color:'#94a3b8',
+                        background:'rgba(100,116,139,0.12)', color:'#64748b',
                       }}>중지</span>
                     )}
                     <span style={{
@@ -394,7 +394,7 @@ export default function AdminNotices() {
                       background: pm.bg, color: pm.color,
                     }}>{pm.label}</span>
                     <span style={{ fontSize:11, color: sm.color }}>{sm.label}</span>
-                    {n.isPinned && <Pin size={12} style={{ color:'#f59e0b', marginLeft: 'auto' }}/>}
+                    {n.isPinned && <Pin size={12} style={{ color:'#b45309', marginLeft: 'auto' }}/>}
                   </div>
                   {/* 2줄: 제목 */}
                   <div style={{ fontSize: 14, color: 'var(--ad-text)', fontWeight: 500, lineHeight: 1.4 }}>
@@ -402,7 +402,7 @@ export default function AdminNotices() {
                   </div>
                   {/* 3줄: 내용 미리보기 */}
                   <div style={{
-                    fontSize: 11, color: '#5a6a8a',
+                    fontSize: 11, color: '#4b5563',
                     overflow: 'hidden', textOverflow: 'ellipsis',
                     display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2,
                   }}>
@@ -424,7 +424,7 @@ export default function AdminNotices() {
                         flex: 1, padding:'10px 0', borderRadius:6,
                         background:'rgba(245,158,11,0.10)',
                         border:'1px solid rgba(245,158,11,0.30)',
-                        color:'#f59e0b', fontSize:12, fontWeight:600,
+                        color:'#b45309', fontSize:12, fontWeight:600,
                         cursor:'pointer', fontFamily:'inherit',
                         display:'flex', alignItems:'center', justifyContent:'center', gap:5,
                         minHeight: 44,
@@ -448,7 +448,7 @@ export default function AdminNotices() {
                         width: 50, padding:'10px 0', borderRadius:6,
                         background:'rgba(100,116,139,0.10)',
                         border:'1px solid rgba(100,116,139,0.30)',
-                        color:'#94a3b8', fontSize:12, fontWeight:600,
+                        color:'#64748b', fontSize:12, fontWeight:600,
                         cursor:'pointer', fontFamily:'inherit',
                         display:'flex', alignItems:'center', justifyContent:'center',
                         minHeight: 44,
@@ -483,24 +483,24 @@ export default function AdminNotices() {
                       {n.isActive ? (
                         <span style={{
                           fontSize:10, fontWeight:600, padding:'2px 8px', borderRadius:5,
-                          background:'rgba(34,197,94,0.12)', color:'#22c55e',
+                          background:'rgba(34,197,94,0.12)', color:'#16a34a',
                         }}>● 게시중</span>
                       ) : (
                         <span style={{
                           fontSize:10, fontWeight:600, padding:'2px 8px', borderRadius:5,
-                          background:'rgba(100,116,139,0.12)', color:'#94a3b8',
+                          background:'rgba(100,116,139,0.12)', color:'#64748b',
                         }}>중지</span>
                       )}
                     </td>
                     <td style={{ padding:'10px 8px' }}>
                       <div style={{ display:'flex', alignItems:'center', gap:6 }}>
-                        {n.isPinned && <Pin size={11} style={{ color:'#f59e0b', flexShrink:0 }}/>}
+                        {n.isPinned && <Pin size={11} style={{ color:'#b45309', flexShrink:0 }}/>}
                         <span style={{ fontSize:13, color:'var(--ad-text)', fontWeight: n.isPinned ? 600 : 500 }}>
                           {n.title}
                         </span>
                       </div>
                       <div style={{
-                        fontSize:11, color:'#5a6a8a', marginTop:2,
+                        fontSize:11, color:'#4b5563', marginTop:2,
                         whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', maxWidth:600,
                       }}>
                         {(n.content || '').slice(0, 80)}{n.content?.length > 80 && '…'}
@@ -515,7 +515,7 @@ export default function AdminNotices() {
                     <td style={{ padding:'10px 8px', textAlign:'center' }}>
                       <span style={{ fontSize:11, color: sm.color }}>{sm.label}</span>
                     </td>
-                    <td style={{ padding:'10px 8px', textAlign:'right', fontSize:11, color:'#a0b0cc' }}>
+                    <td style={{ padding:'10px 8px', textAlign:'right', fontSize:11, color:'#4b5563' }}>
                       {(n.viewCount || 0).toLocaleString()}
                     </td>
                     <td style={{ padding:'10px 8px', fontSize:11, color:'var(--ad-muted)' }}>
@@ -529,7 +529,7 @@ export default function AdminNotices() {
                             padding:'4px 9px', borderRadius:5,
                             background:'rgba(245,158,11,0.10)',
                             border:'1px solid rgba(245,158,11,0.30)',
-                            color:'#f59e0b', fontSize:10, fontWeight:600,
+                            color:'#b45309', fontSize:10, fontWeight:600,
                             cursor:'pointer', fontFamily:'inherit',
                           }}>
                           <Edit2 size={10}/> 수정
@@ -551,7 +551,7 @@ export default function AdminNotices() {
                             padding:'4px 9px', borderRadius:5,
                             background:'rgba(100,116,139,0.10)',
                             border:'1px solid rgba(100,116,139,0.30)',
-                            color:'#94a3b8', fontSize:10, fontWeight:600,
+                            color:'#64748b', fontSize:10, fontWeight:600,
                             cursor:'pointer', fontFamily:'inherit',
                           }}>
                           <Trash2 size={10}/>

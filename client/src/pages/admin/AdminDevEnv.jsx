@@ -128,6 +128,71 @@ docker builder prune -af && docker image prune -f   # 빌드 캐시/이미지 �
           주의: <span style={mono}>docker system prune --volumes</span>, <span style={mono}>docker compose down -v</span> 는 DB 볼륨이 삭제될 수 있으니 사용하지 마세요.
         </p>
       </div>
+
+      <div style={card}>
+        <h3 style={h2}>Docker 시작 / 중지 / 재시작</h3>
+        <p style={{ fontSize: 12, color: 'var(--ad-muted)', margin: '0 0 4px' }}>작업 위치: <span style={mono}>/data1/talk-docker/docker</span> (docker-compose.yml 이 있는 폴더)</p>
+        <Code>{`cd /data1/talk-docker/docker
+
+# 전체 시작 / 중지 / 재시작
+docker compose up -d                 # 시작 (없으면 생성)
+docker compose stop                  # 중지 (컨테이너·볼륨 유지)
+docker compose start                 # 중지된 컨테이너 다시 시작
+docker compose restart               # 재시작
+docker compose down                  # 중지 + 컨테이너 삭제 (볼륨 유지, -v 금지)
+
+# 특정 서비스만
+docker compose restart talk-server
+docker compose stop talk-client && docker compose start talk-client
+docker compose up -d --force-recreate talk-server   # 설정/이미지 변경 반영`}</Code>
+        <h3 style={h2}>상태 · 로그 · 접속</h3>
+        <Code>{`docker compose ps                    # 서비스 상태(healthy 확인)
+docker ps -a                         # 전체 컨테이너
+docker logs -f --tail 100 talk-server   # 실시간 로그 (Ctrl+C 로 종료)
+docker logs --since 30m talk-db      # 최근 30분 로그
+docker exec -it talk-db sh           # 컨테이너 안으로 접속
+docker stats --no-stream             # CPU/메모리 사용량
+docker compose config                # 병합된 설정 검증`}</Code>
+        <h3 style={h2}>정리 · 디스크</h3>
+        <Code>{`docker system df                     # Docker 디스크 사용량
+docker builder prune -af             # 빌드 캐시 삭제 (안전)
+docker image prune -f                # 이름 없는 이미지 삭제 (안전)
+docker volume ls                     # 볼륨 목록 (DB 데이터 확인용, 삭제 금지)`}</Code>
+      </div>
+
+      <div style={card}>
+        <h3 style={h2}>Linux (Rocky/RHEL 계열) 점검 명령</h3>
+        <Code>{`# 디스크
+df -h                                # 마운트별 사용률 (루트 / 와 /data1 확인)
+du -xh / --max-depth=2 2>/dev/null | sort -h | tail -15   # 큰 폴더 찾기
+du -sh /data1/talk-docker/*          # 프로젝트 폴더 용량
+
+# CPU / 메모리 / 프로세스
+free -h                              # 메모리
+top                                  # 실시간 (q 종료)
+ps aux --sort=-%mem | head           # 메모리 많이 쓰는 프로세스
+uptime                               # 부하(load average)
+
+# 네트워크 / 포트
+ss -tlnp | grep -E '53443|56050|58082'   # 서비스 포트 LISTEN 확인
+curl -sk https://localhost:53443/health  # 서비스 응답 확인
+firewall-cmd --list-ports            # 방화벽에서 열린 포트
+firewall-cmd --permanent --add-port=56050/tcp && firewall-cmd --reload   # 포트 열기
+
+# 서비스(systemd) / 로그
+systemctl status docker              # Docker 데몬 상태
+systemctl restart docker             # Docker 데몬 재시작 (모든 컨테이너 영향, 신중히)
+journalctl -u docker --since "1 hour ago"   # Docker 데몬 로그
+journalctl --disk-usage              # 시스템 로그 용량
+journalctl --vacuum-size=500M        # 로그 500MB 로 정리
+
+# 압축 / 백업
+tar -czvf talk-docker.$(date +%Y%m%d).tar.gz talk-docker   # 폴더 압축
+tar -tzf talk-docker.날짜.tar.gz | head                     # 압축 내용 확인`}</Code>
+        <p style={{ fontSize: 12, color: '#b45309', margin: 0 }}>
+          주의: <span style={mono}>systemctl restart docker</span> 와 <span style={mono}>rm -rf</span> 계열은 서비스 전체에 영향을 줍니다. 점검 시간에만 실행하세요.
+        </p>
+      </div>
     </div>
   )
 }

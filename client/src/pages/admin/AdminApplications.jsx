@@ -102,7 +102,7 @@ function PanelShell({ icon: Icon, iconColor, iconBg, title, desc, loading, onRef
           style={{
             height:30, padding:'0 10px', borderRadius:7,
             border:'1px solid rgba(15,23,42,0.10)', background:'transparent',
-            color:'#5a6a8a', fontSize:11, fontWeight:600, cursor:'pointer',
+            color:'#4b5563', fontSize:11, fontWeight:600, cursor:'pointer',
             display:'flex', alignItems:'center', gap:4,
           }}>
           <RefreshCw size={11} style={{ animation: loading ? 'spin 1s linear infinite' : '' }} />
@@ -142,7 +142,7 @@ function UserRow({ user, busyId, onApprove, onReject, badgeLabel, badgeColor, ba
             background: badgeBg, color: badgeColor,
           }}>{badgeLabel}</span>
         </div>
-        <div style={{ fontSize:11, color:'#5a6a8a', display:'flex', gap:10, flexWrap:'wrap' }}>
+        <div style={{ fontSize:11, color:'#4b5563', display:'flex', gap:10, flexWrap:'wrap' }}>
           <span style={{ display:'flex', alignItems:'center', gap:3 }}>
             <Mail size={10}/>{user.email}
           </span>
@@ -230,7 +230,7 @@ function NormalTenantPanel({ onBadgeChange }) {
     >
       <StatCards items={[
         { label:'승인 대기', value:data.length, color:'#d97706', bg:'rgba(251,191,36,0.08)' },
-        { label:'전체 신청', value:data.length, color:'#5a6a8a' },
+        { label:'전체 신청', value:data.length, color:'#4b5563' },
       ]} />
       <InfoBanner icon={Shield} color="#7c3aed" bg="rgba(124,58,237,0.07)" border="rgba(124,58,237,0.25)">
         승인 시 해당 계정으로 <strong>로그인이 가능</strong>해지며, 승인 안내 이메일이 발송됩니다.
@@ -408,7 +408,7 @@ function GeneralMemberPanel({ onBadgeChange }) {
     >
       <StatCards items={[
         { label:'승인 대기', value:data.length, color:'#d97706', bg:'rgba(251,191,36,0.08)' },
-        { label:'전체 신청', value:data.length, color:'#5a6a8a' },
+        { label:'전체 신청', value:data.length, color:'#4b5563' },
       ]} />
       <InfoBanner icon={Shield} color="#059669" bg="rgba(52,211,153,0.07)" border="rgba(52,211,153,0.25)">
         일반회원 승인 시 <strong>로그인이 가능</strong>해지며, 회원사 직원의 초대를 통해 채팅에 참여할 수 있습니다.

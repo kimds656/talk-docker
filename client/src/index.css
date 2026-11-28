@@ -17,14 +17,19 @@
 :root {
   --ad-bg:    #f5f7fb;   /* 본문 배경 */
   --ad-card:  #ffffff;   /* 카드/입력/표 배경 */
-  --ad-text:  #1f2937;   /* 기본 글자 */
-  --ad-text2: #374151;   /* 보조 글자 */
-  --ad-muted: #6b7280;   /* 흐린 글자 */
-  --ad-sub:   #7b8494;   /* 라벨/캡션 */
+  --ad-text:  #111827;   /* 기본 글자 (진하게) */
+  --ad-text2: #1f2937;   /* 보조 글자 */
+  --ad-muted: #4b5563;   /* 흐린 글자 — 가독성을 위해 한 단계 진하게 */
+  --ad-sub:   #6b7280;   /* 라벨/캡션 */
   --ad-track: #e5e7eb;   /* 진행 막대 트랙 */
   --ad-nav:   #0b1b4d;   /* 사이드바 네이비 */
   --ad-accent:#2563eb;   /* 강조 파랑 */
 }
+
+/* 고객사 관리자(/talk/admin) — 목록 그리드를 화면 하단까지 채워 하단 여백(24px)을 모든 페이지에서 동일하게 */
+.ta-main { display: flex; flex-direction: column; }
+.ta-main > * { flex: 1 0 auto; }
+.ta-main > * > .ta-grid:last-child { flex: 1 0 auto; }
 
 /* ═══════════════════════════════════════════════
    THEME: ERP 네이비 (default) — Asset-ERP 화면 매치

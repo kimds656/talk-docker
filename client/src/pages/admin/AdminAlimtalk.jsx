@@ -8,8 +8,8 @@ import { appConfirm } from '../../components/ui/AppDialog'   // 브라우저 기
 // ── 상수 ──────────────────────────────────────────────────────
 const STATUS_META = {
   draft:      { label:'초안',   color:'#64748b', bg:'rgba(100,116,139,0.12)' },
-  reviewing:  { label:'심사중', color:'#f59e0b', bg:'rgba(245,158,11,0.12)'  },
-  active:     { label:'사용중', color:'#22c55e', bg:'rgba(34,197,94,0.12)'   },
+  reviewing:  { label:'심사중', color:'#b45309', bg:'rgba(245,158,11,0.12)'  },
+  active:     { label:'사용중', color:'#16a34a', bg:'rgba(34,197,94,0.12)'   },
   paused:     { label:'중지',   color:'#ef4444', bg:'rgba(239,68,68,0.12)'   },
 }
 const EVENT_LABELS = {
@@ -221,7 +221,7 @@ function SendModal({ templates, onClose, onSent }) {
         <div style={{ padding:'14px 18px', borderBottom:'1px solid rgba(15,23,42,0.10)',
           display:'flex', alignItems:'center', justifyContent:'space-between' }}>
           <div style={{ display:'flex', alignItems:'center', gap:8 }}>
-            <Send size={14} style={{ color:'#f59e0b' }}/>
+            <Send size={14} style={{ color:'#b45309' }}/>
             <span style={{ fontSize:14, fontWeight:700, color:'var(--ad-text)' }}>알림톡 수동 발송</span>
           </div>
           <button onClick={onClose} style={{ background:'none', border:'none', color:'var(--ad-sub)', cursor:'pointer' }}>
@@ -398,7 +398,7 @@ function SendModal({ templates, onClose, onSent }) {
                     <span style={{ fontSize:11, fontWeight:700, color:'#fff' }}>assetTalk</span>
                   </div>
                   <div style={{ padding:'10px 12px', background:'rgba(15,23,42,0.04)' }}>
-                    <div style={{ fontSize:11.5, color:'#94a3b8', lineHeight:1.7, whiteSpace:'pre-line' }}>
+                    <div style={{ fontSize:11.5, color:'#64748b', lineHeight:1.7, whiteSpace:'pre-line' }}>
                       {(selTpl?.content || '').replace(/#\{(\w+)\}/g, (_, k) => vars[k] || `[${k}]`)}
                     </div>
                     {(vars.link_label || vars.link_url) && (
@@ -526,7 +526,7 @@ function SendModal({ templates, onClose, onSent }) {
                 display:'flex', alignItems:'center', justifyContent:'center', margin:'0 auto 16px' }}>
                 {sendMode === 'schedule'
                   ? <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" strokeWidth="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-                  : <CheckCircle size={28} style={{ color:'#22c55e' }}/>
+                  : <CheckCircle size={28} style={{ color:'#16a34a' }}/>
                 }
               </div>
               <div style={{ fontSize:15, fontWeight:700, color:'var(--ad-text)', marginBottom:6 }}>
@@ -669,7 +669,7 @@ function BotProfilePanel() {
           <button onClick={() => fileRef.current?.click()}
             style={{ padding:'5px 12px', borderRadius:6, fontSize:11, cursor:'pointer',
               border:'1px solid rgba(15,23,42,0.14)', background:'rgba(15,23,42,0.06)',
-              color:'#94a3b8', fontFamily:'inherit' }}>
+              color:'#64748b', fontFamily:'inherit' }}>
             이미지 변경
           </button>
           {form.avatar_base64 && (
@@ -706,7 +706,7 @@ function BotProfilePanel() {
               <div key={r.label} style={{ display:'flex', gap:10, padding:'3px 0',
                 borderBottom:'1px solid rgba(15,23,42,0.05)' }}>
                 <span style={{ color:'var(--ad-sub)', width:50, flexShrink:0 }}>{r.label}</span>
-                <span style={{ color:'#94a3b8' }}>{r.value}</span>
+                <span style={{ color:'#64748b' }}>{r.value}</span>
               </div>
             ))}
           </div>
@@ -811,7 +811,7 @@ export default function AdminAlimtalk() {
           <button onClick={() => setShowSend(true)}
             style={{ display:'flex', alignItems:'center', gap:5, padding:'7px 16px', borderRadius:8,
               border:'1px solid rgba(245,158,11,0.35)', background:'rgba(245,158,11,0.12)',
-              color:'#f59e0b', fontSize:12, fontWeight:600, cursor:'pointer', fontFamily:'inherit' }}>
+              color:'#b45309', fontSize:12, fontWeight:600, cursor:'pointer', fontFamily:'inherit' }}>
             <Send size={13}/> 알림톡 발송
           </button>
         </div>
@@ -856,7 +856,7 @@ export default function AdminAlimtalk() {
         <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:10, marginBottom:16 }}>
           {[
             { label:'이달 발송', value: `${stats.total || 0}건` },
-            { label:'성공',      value: `${stats.success_count || 0}건`, color:'#22c55e' },
+            { label:'성공',      value: `${stats.success_count || 0}건`, color:'#16a34a' },
             { label:'이달 비용', value: '무료 (자체 발송)' },
           ].map(s => (
             <div key={s.label} style={{ background:'var(--ad-card)', border:'1px solid rgba(15,23,42,0.10)',
@@ -903,7 +903,7 @@ export default function AdminAlimtalk() {
               <button onClick={() => setEditTpl(tpl)}
                 style={{ display:'flex', alignItems:'center', gap:4, padding:'4px 10px', borderRadius:6,
                   border:'1px solid rgba(245,158,11,0.25)', background:'rgba(245,158,11,0.1)',
-                  color:'#f59e0b', fontSize:11, cursor:'pointer', fontFamily:'inherit' }}>
+                  color:'#b45309', fontSize:11, cursor:'pointer', fontFamily:'inherit' }}>
                 <Edit2 size={10}/> 수정
               </button>
               {(tpl.status === 'active' || tpl.status === 'paused') && (
@@ -954,11 +954,11 @@ export default function AdminAlimtalk() {
           {loading ? (
             <div style={{ textAlign:'center', padding:'20px 0', color:'var(--ad-sub)', fontSize:12 }}>로딩 중...</div>
           ) : schedules.length === 0 ? (
-            <div style={{ textAlign:'center', padding:'30px 0', color:'#d1d5db', fontSize:12 }}>예약된 발송이 없습니다</div>
+            <div style={{ textAlign:'center', padding:'30px 0', color:'#6b7280', fontSize:12 }}>예약된 발송이 없습니다</div>
           ) : schedules.map(s => {
             const statusMap = {
-              pending:   { label:'대기',  color:'#f59e0b', bg:'rgba(245,158,11,0.12)' },
-              sent:      { label:'완료',  color:'#22c55e', bg:'rgba(34,197,94,0.12)'  },
+              pending:   { label:'대기',  color:'#b45309', bg:'rgba(245,158,11,0.12)' },
+              sent:      { label:'완료',  color:'#16a34a', bg:'rgba(34,197,94,0.12)'  },
               cancelled: { label:'취소됨','color':'#64748b', bg:'rgba(100,116,139,0.12)' },
               failed:    { label:'실패',  color:'#ef4444', bg:'rgba(239,68,68,0.12)'  },
             }
@@ -973,7 +973,7 @@ export default function AdminAlimtalk() {
                 <span style={{ color: s.status==='pending' ? '#f59e0b' : 'var(--ad-sub)', fontWeight: s.status==='pending' ? 600 : 400 }}>
                   {fmtDate(s.scheduled_at)}
                 </span>
-                <span style={{ color:'#94a3b8', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>
+                <span style={{ color:'#64748b', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>
                   {s.template_name}
                 </span>
                 <span style={{ color:'var(--ad-muted)' }}>{targLabel}</span>
@@ -1015,13 +1015,13 @@ export default function AdminAlimtalk() {
         {loading ? (
           <div style={{ textAlign:'center', padding:'20px 0', color:'var(--ad-sub)', fontSize:12 }}>로딩 중...</div>
         ) : logs.length === 0 ? (
-          <div style={{ textAlign:'center', padding:'30px 0', color:'#d1d5db', fontSize:12 }}>발송 이력 없음</div>
+          <div style={{ textAlign:'center', padding:'30px 0', color:'#6b7280', fontSize:12 }}>발송 이력 없음</div>
         ) : logs.map(log => (
           <div key={log.id} style={{ display:'grid', gridTemplateColumns:'90px 1fr 1fr 60px 60px',
             gap:8, padding:'8px 0', borderBottom:'1px solid rgba(15,23,42,0.04)',
             fontSize:11.5, alignItems:'center' }}>
             <span style={{ color:'var(--ad-sub)' }}>{fmtDate(log.sent_at)}</span>
-            <span style={{ color:'#94a3b8', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>
+            <span style={{ color:'#64748b', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>
               {log.username || log.email || '알 수 없음'}
             </span>
             <span style={{ color:'var(--ad-muted)', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>

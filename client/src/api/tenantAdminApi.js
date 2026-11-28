@@ -51,7 +51,6 @@ export const tenantAdminAPI = {
   dashboard:   ()                      => taHttp.get('/tenant-admin/dashboard'),
   users:       (params)                => taHttp.get('/tenant-admin/users', { params }),
   unlock:      (id)                    => taHttp.put(`/tenant-admin/users/${id}/unlock`),
-  revokeTokens:(id)                    => taHttp.post(`/tenant-admin/users/${id}/revoke-tokens`),
   setUserVisible: (id, visible)        => taHttp.put(`/tenant-admin/users/${id}/external-visible`, { visible }),
   tenant:      ()                      => taHttp.get('/tenant-admin/tenant'),
   setTenantVisible: (visible)          => taHttp.put('/tenant-admin/tenant/external-visible', { visible }),

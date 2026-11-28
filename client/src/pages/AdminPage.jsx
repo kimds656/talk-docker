@@ -85,7 +85,7 @@ export default function AdminPage() {
 
   const itemCls = (active) =>
     `w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all text-left
-     ${active ? 'bg-[#2563eb] text-white' : 'text-[#b8c4e6] hover:bg-white/10 hover:text-white'}`
+     ${active ? 'bg-[#2563eb] text-white' : 'text-[#dbe5ff] hover:bg-white/10 hover:text-white'}`
 
   return (
     <div className="h-screen flex overflow-hidden"
@@ -111,7 +111,7 @@ export default function AdminPage() {
             <div className="text-sm font-bold text-white">assetTalk</div>
             <div className="text-[10px] font-bold text-[#8fb0ff] uppercase tracking-widest">Admin Console</div>
           </div>
-          <button className="md:hidden text-[#b8c4e6] hover:text-white" onClick={() => setSideOpen(false)}>
+          <button className="md:hidden text-[#dbe5ff] hover:text-white" onClick={() => setSideOpen(false)}>
             <X size={15} />
           </button>
         </div>
@@ -126,7 +126,7 @@ export default function AdminPage() {
                 <div key={n.id}>
                   <button onClick={() => setOpenGroup(s => ({ ...s, [n.id]: !open }))}
                     className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all text-left
-                      ${groupActive ? 'text-white' : 'text-[#b8c4e6] hover:bg-white/10 hover:text-white'}`}>
+                      ${groupActive ? 'text-white' : 'text-[#dbe5ff] hover:bg-white/10 hover:text-white'}`}>
                     <n.icon size={15} className="flex-shrink-0" />
                     <span className="flex-1 text-sm font-semibold">{n.label}</span>
                     {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
@@ -136,7 +136,7 @@ export default function AdminPage() {
                       {n.children.map(c => (
                         <button key={c.id} onClick={() => go(c.id)}
                           className={`w-full flex items-center gap-3 pl-9 pr-3 py-2 rounded-lg transition-all text-left
-                            ${c.id === page ? 'bg-[#2563eb] text-white' : 'text-[#b8c4e6] hover:bg-white/10 hover:text-white'}`}>
+                            ${c.id === page ? 'bg-[#2563eb] text-white' : 'text-[#dbe5ff] hover:bg-white/10 hover:text-white'}`}>
                           <List size={13} className="flex-shrink-0 opacity-80" />
                           <span className="text-[13px] font-medium">{c.label}</span>
                         </button>
@@ -172,16 +172,16 @@ export default function AdminPage() {
             </div>
             <div className="flex-1 min-w-0">
               <div className="text-xs font-semibold truncate text-white">{user?.username}</div>
-              <div className="text-[10px] text-[#8fa0c8] truncate">{user?.email}</div>
+              <div className="text-[10px] text-[#b8c4e6] truncate">{user?.email}</div>
             </div>
             <button onClick={logout} title="로그아웃"
-              className="w-7 h-7 flex items-center justify-center rounded-lg text-[#b8c4e6]
+              className="w-7 h-7 flex items-center justify-center rounded-lg text-[#dbe5ff]
                 hover:bg-red-500/20 hover:text-red-300 transition-all">
               <LogOut size={13} />
             </button>
           </div>
           <button onClick={() => window.location.href = '/talk/chat'}
-            className="w-full py-2 rounded-lg text-[11px] font-semibold text-[#b8c4e6]
+            className="w-full py-2 rounded-lg text-[11px] font-semibold text-[#dbe5ff]
               border border-white/15 hover:bg-white/10 hover:text-white transition-all">
             ← 채팅으로 돌아가기
           </button>

@@ -7,7 +7,7 @@
 //   - 인사정보(입사/퇴사/이름/이메일/비밀번호)는 ERP 동기화가 기준 → 여기서는 '조회만'.
 //     · 비밀번호는 ERP 동기화가 매번 덮어쓰므로 초기화 기능 없음.
 //     · 재직자 사용 중지 기능 없음(정책). 퇴사(retire_yn=Y) 시 ERP 동기화가 비활성 처리.
-//   - 톡 사용 설정만 처리: 잠금 해제 / 강제 로그아웃 / 개인·회사 외부공개 / 파트너 연결 해제 / 담당자 지정.
+//   - 톡 사용 설정만 처리: 잠금 해제 / 개인·회사 외부공개 / 파트너 연결 해제 / 담당자 지정.
 //   - 모든 쿼리는 세션 토큰에 고정된 tenantId 로만 범위를 제한한다(요청 값의 회사 id 는 쓰지 않음).
 //   - 변경 작업은 같은 트랜잭션에서 tenant_admin_audit_logs 에 기록.
 //
@@ -337,34 +337,7 @@ module.exports = function registerTenantAdmin(deps) {
     } finally { client.release() }
   })
 
-  // 강제 로그아웃 (모든 기기 세션 폐기)
-  app.post('/api/tenant-admin/users/:id/revoke-tokens', tenantAdminAuth, async (req, res) => {
-    const { tenantId, userId: actor, ip } = req.ta
-    if (req.params.id === actor) return res.status(400).json({ error: '본인 계정은 처리할 수 없습니다' })
-    const u = await memberOf(tenantId, req.params.id).catch(() => null)
-    if (!u) return res.status(404).json({ error: '구성원을 찾을 수 없습니다' })
-    const client = await pool.connect()
-    try {
-      await client.query('BEGIN')
-      await client.query(`UPDATE users SET token_epoch = COALESCE(token_epoch,0) + 1 WHERE id=$1 AND tenant_id=$2`, [u.id, tenantId])
-      await audit(client, { tenantId, actorId: actor, action: 'user.revoke_tokens', targetId: u.id, ip })
-      await client.query('COMMIT')
-      invalidateAuthCache(u.id)
-      try {
-        wss.clients.forEach(c => {
-          if (c._userId === u.id && c.readyState === WebSocket.OPEN) {
-            c.send(JSON.stringify({ type: 'force_logout', reason: '관리자에 의해 로그아웃되었습니다. 다시 로그인해주세요.' }))
-            try { c.close() } catch {}
-          }
-        })
-      } catch (e) { log.warn('[tenant-admin/revoke] WS 종료 실패:', e.message) }
-      res.json({ ok: true })
-    } catch (e) {
-      await client.query('ROLLBACK').catch(() => {})
-      log.error('[tenant-admin/revoke]', e.message); res.status(500).json({ error: '서버 오류' })
-    } finally { client.release() }
-  })
-
+  // [REMOVED] 강제 로그아웃(revoke-tokens) — 고객사 관리자 기능에서 제거. 시스템 관리자는 /api/admin/users/:id/revoke-tokens 사용.
   // 개인 외부공개
   app.put('/api/tenant-admin/users/:id/external-visible', tenantAdminAuth, async (req, res) => {
     const { tenantId, userId: actor, ip } = req.ta

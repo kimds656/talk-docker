@@ -734,10 +734,10 @@ export default function AdminUsers() {
                       const tt = u.tenant_type
                       const mt = u.member_type ?? u.memberType
                       const cfg = tt===0 || mt===0
-                        ? { label:'시스템',    bg:'rgba(148,163,184,0.1)', color:'#94a3b8' }
+                        ? { label:'시스템',    bg:'rgba(148,163,184,0.1)', color:'#64748b' }
                         : tt===1 || mt===1 ? { label:'ERP회원사', bg:'rgba(36,85,164,0.15)',  color:'#2563eb' }
                         : tt===2 || mt===2 ? { label:'파트너',    bg:'rgba(167,139,250,0.15)', color:'#7c3aed' }
-                        : tt===9 || mt===9 ? { label:'1회성',     bg:'rgba(245,158,11,0.15)', color:'#f59e0b' }
+                        : tt===9 || mt===9 ? { label:'1회성',     bg:'rgba(245,158,11,0.15)', color:'#b45309' }
                         : { label:'—', bg:'transparent', color:'var(--ad-sub)' }
                       return <span style={{ fontSize:9, padding:'2px 7px', borderRadius:5, fontWeight:600, background:cfg.bg, color:cfg.color, whiteSpace:'nowrap' }}>{cfg.label}</span>
                     })()}

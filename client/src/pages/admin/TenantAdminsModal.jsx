@@ -229,7 +229,7 @@ export default function TenantAdminsModal({ tenant, onClose, onChanged }) {
                 <div style={{ ...box, marginTop:6 }}>
                   {history.map(a => (
                     <div key={a.id} style={{ padding:'8px 12px', borderBottom:'0.5px solid rgba(15,23,42,0.06)' }}>
-                      <div style={{ fontSize:12, color:'#a0b0cc' }}>{a.name} <span style={small}>{a.email}</span></div>
+                      <div style={{ fontSize:12, color:'#4b5563' }}>{a.name} <span style={small}>{a.email}</span></div>
                       <div style={small}>
                         {fmt(a.grantedAt)} 지정 → {fmt(a.revokedAt)} 해제
                         {a.revokedBy ? ` (${a.revokedBy})` : ''}{a.revokeNote ? ` · ${a.revokeNote}` : ''}
