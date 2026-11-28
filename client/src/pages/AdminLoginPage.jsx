@@ -27,7 +27,7 @@ export default function AdminLoginPage() {
       // 관리자 전용 키에 저장 (일반 at_token 과 완전 분리)
       localStorage.setItem('at_admin_token', d.token)
       localStorage.setItem('at_admin_user',  JSON.stringify(user))
-      navigate('/admin', { replace: true })
+      navigate('/sysadmin', { replace: true })
     } catch (e) {
       setError(e.message || '로그인 실패')
       setLoading(false)

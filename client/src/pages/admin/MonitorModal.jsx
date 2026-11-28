@@ -24,11 +24,11 @@ const TH = {
 const THL = { ssl:[30,7], push:[97,90], cache:[98,95] }
 
 const K = {
-  bg:'#0d1829', tile:'#151d33', tile2:'#182241', panel2:'#19233c',
-  border:'rgba(255,255,255,0.08)', border2:'#33456a',
-  text:'#e2e8f4', muted:'#8ca0c8', muted2:'#6f80a6',
-  green:'#34d399', teal:'#14b8a6', blue:'#60a5fa', amber:'#fbbf24',
-  red:'#f87171', purple:'#8b5cf6',
+  bg:'var(--ad-card)', tile:'var(--ad-card)', tile2:'var(--ad-card)', panel2:'var(--ad-card)',
+  border:'rgba(15,23,42,0.10)', border2:'#d1d5db',
+  text:'var(--ad-text)', muted:'#8ca0c8', muted2:'#6f80a6',
+  green:'#059669', teal:'#14b8a6', blue:'#2563eb', amber:'#d97706',
+  red:'#dc2626', purple:'#8b5cf6',
 }
 
 const sev  = (v,[w,c]) => v>=c ? 'crit' : v>=w ? 'warn' : 'ok'
@@ -40,7 +40,7 @@ function Donut({ pct, color, size=78 }) {
   const off = circ * (1 - Math.max(0,Math.min(100,pct))/100)
   return (
     <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-      <circle cx={cx} cy={cx} r={R} fill="none" stroke="#1e2942" strokeWidth="7"/>
+      <circle cx={cx} cy={cx} r={R} fill="none" stroke="var(--ad-track)" strokeWidth="7"/>
       <circle cx={cx} cy={cx} r={R} fill="none" stroke={color} strokeWidth="7" strokeLinecap="round"
         strokeDasharray={circ} strokeDashoffset={off} transform={`rotate(-90 ${cx} ${cx})`}/>
       <text x={cx} y={cx+5} textAnchor="middle" fill={K.text} fontSize={size*0.26} fontWeight="700">{Math.round(pct)}</text>
@@ -55,7 +55,7 @@ function Spark({ arr, color, h=26 }) {
     <polyline points={pts} fill="none" stroke={color} strokeWidth="1.7"/></svg>
 }
 const Chip = ({ s, children }) => {
-  const m = { ok:[K.green,'rgba(34,197,94,.12)'], warn:[K.amber,'rgba(245,158,11,.14)'], crit:[K.red,'rgba(239,68,68,.15)'] }[s] || [K.muted,'rgba(255,255,255,.06)']
+  const m = { ok:[K.green,'rgba(34,197,94,.12)'], warn:[K.amber,'rgba(245,158,11,.14)'], crit:[K.red,'rgba(239,68,68,.15)'] }[s] || [K.muted,'rgba(15,23,42,0.08)']
   return <span style={{ fontSize:10.5, fontWeight:700, padding:'2px 8px', borderRadius:20, color:m[0], background:m[1] }}>{children}</span>
 }
 
@@ -233,7 +233,7 @@ function Bar({ lab, labW=34, pct, color, val, valColor }) {
   return (
     <div style={{display:'flex',alignItems:'center',gap:7,fontSize:11,margin:'3px 0'}}>
       <span style={{width:labW,color:K.muted,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{lab}</span>
-      <div style={{flex:1,height:6,background:'#1e2942',borderRadius:4,overflow:'hidden'}}><div style={{height:'100%',borderRadius:4,width:`${Math.max(4,Math.min(100,pct))}%`,background:color}}/></div>
+      <div style={{flex:1,height:6,background:'var(--ad-track)',borderRadius:4,overflow:'hidden'}}><div style={{height:'100%',borderRadius:4,width:`${Math.max(4,Math.min(100,pct))}%`,background:color}}/></div>
       <span style={{width:40,textAlign:'right',color:valColor||K.text,fontVariantNumeric:'tabular-nums'}}>{val}</span>
     </div>
   )
@@ -325,8 +325,8 @@ function renderDetail(k, d, an) {
   if (k==='db') {
     const db=d.db, pct=db.sizeGB/db.volGB*100, s=sev(pct,TH.db)
     return <div>
-      <div style={{height:16,borderRadius:8,background:'#1e2942',overflow:'hidden',display:'flex'}}>
-        <div style={{height:'100%',width:`${pct}%`,background:col(s)}}/><div style={{height:'100%',width:`${100-pct}%`,background:'#223049'}}/></div>
+      <div style={{height:16,borderRadius:8,background:'var(--ad-track)',overflow:'hidden',display:'flex'}}>
+        <div style={{height:'100%',width:`${pct}%`,background:col(s)}}/><div style={{height:'100%',width:`${100-pct}%`,background:'#d1d5db'}}/></div>
       <div style={{display:'flex',justifyContent:'space-between',fontSize:11,marginTop:7,color:K.muted}}>
         <span>사용 <b style={{color:K.text}}>{db.sizeGB.toFixed(1)}GB</b></span>
         <span>가용 <b style={{color:K.text}}>{(db.volGB-db.sizeGB).toFixed(1)}GB ({(100-pct).toFixed(0)}%)</b></span></div>
@@ -399,7 +399,7 @@ const sx = {
   th:{ textAlign:'left', fontWeight:600, color:K.muted2, fontSize:10.5, textTransform:'uppercase', letterSpacing:.4, padding:'6px 8px', borderBottom:`1px solid ${K.border}` },
   td:{ padding:8, borderBottom:'1px solid rgba(38,50,78,.55)', fontVariantNumeric:'tabular-nums' },
   ctn:{ display:'inline-flex', alignItems:'center', gap:8 },
-  mini:{ height:5, borderRadius:3, background:'#1e2942', overflow:'hidden', minWidth:52 },
+  mini:{ height:5, borderRadius:3, background:'var(--ad-track)', overflow:'hidden', minWidth:52 },
   fitem:{ display:'flex', gap:11, padding:'10px 2px', borderBottom:'1px solid rgba(38,50,78,.55)', alignItems:'flex-start' },
 }
 

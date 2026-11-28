@@ -7,6 +7,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react'
 import { Mail, Check, RefreshCw, Copy } from 'lucide-react'
 import http from '../../api'
 import useStore from '../../store/useStore'
+import { appConfirm } from '../ui/AppDialog'   // 브라우저 기본 confirm 대신 앱 팝업
 
 /* ── 상태 칩 ── */
 const STATUS_META = {
@@ -142,7 +143,7 @@ export default function InviteBox({ kind = 'sent', onAcceptDirect }) {
   const [busyId, setBusyId] = useState(null)
   const respond = async (row, action) => {
     if (busyId) return
-    if (action === 'decline' && !window.confirm(`${row.name}님의 초대를 거절할까요?`)) return
+    if (action === 'decline' && !await appConfirm(`${row.name}님의 초대를 거절할까요?`)) return
     setBusyId(row.id)
     try {
       const r = await http.post(`/external-invites/${row.id}/${action}`)

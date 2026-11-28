@@ -19,7 +19,7 @@ function useLockScroll() {
 import { tenantTypeLabel, tenantTypeColor, memberTypeLabel, memberTypeColor } from '../../utils/user'
 
 const S = {
-  card: { background:'#0d1829', border:'0.5px solid rgba(255,255,255,0.07)', borderRadius:10, padding:'14px 16px' },
+  card: { background:'var(--ad-card)', border:'0.5px solid rgba(15,23,42,0.10)', borderRadius:10, padding:'14px 16px' },
 }
 
 // 회원구분 선택 옵션
@@ -35,7 +35,7 @@ function Badge({ active }) {
   return (
     <span style={{ fontSize:9, padding:'2px 7px', borderRadius:5, fontWeight:600,
       background: active ? 'rgba(52,211,153,0.15)' : 'rgba(248,113,113,0.15)',
-      color:      active ? '#34d399'               : '#f87171' }}>
+      color:      active ? '#059669'               : '#dc2626' }}>
       {active ? '활성' : '비활성'}
     </span>
   )
@@ -98,40 +98,40 @@ function TenantModal({ tenant, onClose, onSaved }) {
   }
 
   const inputStyle = {
-    width:'100%', padding:'9px 12px', background:'#1a2840',
-    border:'1px solid rgba(255,255,255,0.12)', borderRadius:8,
-    color:'#e2e8f4', fontSize:13, outline:'none', boxSizing:'border-box',
+    width:'100%', padding:'9px 12px', background:'var(--ad-card)',
+    border:'1px solid rgba(15,23,42,0.14)', borderRadius:8,
+    color:'var(--ad-text)', fontSize:13, outline:'none', boxSizing:'border-box',
   }
-  const labelStyle = { fontSize:11, color:'#7a8aaa', marginBottom:5, display:'block' }
+  const labelStyle = { fontSize:11, color:'var(--ad-muted)', marginBottom:5, display:'block' }
 
   return (
     <div style={{ position:'fixed', inset:0, zIndex:9999, background:'rgba(0,0,0,0.7)',
       display:'flex', alignItems:'flex-start', justifyContent:'center', paddingTop:'72px' }}
       >
-      <div style={{ background:'#0d1829', border:'0.5px solid rgba(255,255,255,0.1)',
+      <div style={{ background:'var(--ad-card)', border:'0.5px solid rgba(15,23,42,0.12)',
         borderRadius:14, width:'100%', maxWidth:420, overflow:'hidden',
         boxShadow:'0 20px 60px rgba(0,0,0,0.5)' }}>
 
         {/* 헤더 */}
         <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between',
-          padding:'14px 18px', borderBottom:'0.5px solid rgba(255,255,255,0.07)' }}>
+          padding:'14px 18px', borderBottom:'0.5px solid rgba(15,23,42,0.10)' }}>
           <div style={{ display:'flex', alignItems:'center', gap:8 }}>
             <div style={{ width:28, height:28, borderRadius:8, background:'rgba(96,165,250,0.15)',
               display:'flex', alignItems:'center', justifyContent:'center' }}>
-              <Plus size={14} style={{ color:'#60a5fa' }} />
+              <Plus size={14} style={{ color:'#2563eb' }} />
             </div>
             <div>
-              <div style={{ fontSize:13, fontWeight:600, color:'#e2e8f4' }}>
+              <div style={{ fontSize:13, fontWeight:600, color:'var(--ad-text)' }}>
                 {isNew ? '회원사 등록' : '회원사 수정'}
               </div>
               {!isNew && (
-                <div style={{ fontSize:10, color:'#4a5a7a', marginTop:1 }}>{tenant.tenant_name}</div>
+                <div style={{ fontSize:10, color:'var(--ad-sub)', marginTop:1 }}>{tenant.tenant_name}</div>
               )}
             </div>
           </div>
           <button onClick={onClose}
-            style={{ width:26, height:26, borderRadius:6, border:'none', background:'rgba(255,255,255,0.06)',
-              color:'#7a8aaa', cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center' }}>
+            style={{ width:26, height:26, borderRadius:6, border:'none', background:'rgba(15,23,42,0.08)',
+              color:'var(--ad-muted)', cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center' }}>
             <X size={13} />
           </button>
         </div>
@@ -142,8 +142,8 @@ function TenantModal({ tenant, onClose, onSaved }) {
           {/* 코드 — 신규만 */}
           {isNew && (
             <div>
-              <label style={labelStyle}>코드 <span style={{ color:'#f87171' }}>*</span>
-                <span style={{ marginLeft:6, color:'#4a5a7a', fontSize:10 }}>영문/숫자, 자동 대문자 변환</span>
+              <label style={labelStyle}>코드 <span style={{ color:'#dc2626' }}>*</span>
+                <span style={{ marginLeft:6, color:'var(--ad-sub)', fontSize:10 }}>영문/숫자, 자동 대문자 변환</span>
               </label>
               <input
                 value={form.tenant_id}
@@ -167,7 +167,7 @@ function TenantModal({ tenant, onClose, onSaved }) {
 
           {/* 회원사명 */}
           <div>
-            <label style={labelStyle}>회원사명 <span style={{ color:'#f87171' }}>*</span></label>
+            <label style={labelStyle}>회원사명 <span style={{ color:'#dc2626' }}>*</span></label>
             <input value={form.tenant_name}
               onChange={e => set('tenant_name', e.target.value)}
               placeholder="회원사명 입력"
@@ -197,9 +197,9 @@ function TenantModal({ tenant, onClose, onSaved }) {
                     onClick={() => set('is_external_visible', v)}
                     style={{ flex:1, padding:'7px 0', borderRadius:7, border:'0.5px solid', cursor:'pointer',
                       fontSize:11, fontWeight:600, transition:'all .12s',
-                      background: form.is_external_visible === v ? 'rgba(52,211,153,0.15)' : 'rgba(255,255,255,0.04)',
-                      borderColor: form.is_external_visible === v ? 'rgba(52,211,153,0.4)'  : 'rgba(255,255,255,0.1)',
-                      color: form.is_external_visible === v ? '#34d399' : '#4a5a7a' }}>
+                      background: form.is_external_visible === v ? 'rgba(52,211,153,0.15)' : 'rgba(15,23,42,0.05)',
+                      borderColor: form.is_external_visible === v ? 'rgba(52,211,153,0.4)'  : 'rgba(15,23,42,0.12)',
+                      color: form.is_external_visible === v ? '#059669' : 'var(--ad-sub)' }}>
                     {l}
                   </button>
                 ))}
@@ -213,9 +213,9 @@ function TenantModal({ tenant, onClose, onSaved }) {
                     onClick={() => set('is_active', v)}
                     style={{ flex:1, padding:'7px 0', borderRadius:7, border:'0.5px solid', cursor:'pointer',
                       fontSize:11, fontWeight:600, transition:'all .12s',
-                      background: form.is_active === v ? 'rgba(52,211,153,0.15)' : 'rgba(255,255,255,0.04)',
-                      borderColor: form.is_active === v ? 'rgba(52,211,153,0.4)'  : 'rgba(255,255,255,0.1)',
-                      color: form.is_active === v ? '#34d399' : '#4a5a7a' }}>
+                      background: form.is_active === v ? 'rgba(52,211,153,0.15)' : 'rgba(15,23,42,0.05)',
+                      borderColor: form.is_active === v ? 'rgba(52,211,153,0.4)'  : 'rgba(15,23,42,0.12)',
+                      color: form.is_active === v ? '#059669' : 'var(--ad-sub)' }}>
                     {l}
                   </button>
                 ))}
@@ -225,7 +225,7 @@ function TenantModal({ tenant, onClose, onSaved }) {
 
           {error && (
             <div style={{ padding:'8px 12px', borderRadius:8, background:'rgba(248,113,113,0.1)',
-              border:'0.5px solid rgba(248,113,113,0.3)', color:'#f87171', fontSize:12 }}>
+              border:'0.5px solid rgba(248,113,113,0.3)', color:'#dc2626', fontSize:12 }}>
               {error}
             </div>
           )}
@@ -240,8 +240,8 @@ function TenantModal({ tenant, onClose, onSaved }) {
             <Save size={13} />{saving ? '저장 중...' : '저장'}
           </button>
           <button onClick={onClose}
-            style={{ padding:'10px 20px', borderRadius:9, border:'0.5px solid rgba(255,255,255,0.1)',
-              background:'rgba(255,255,255,0.04)', color:'#7a8aaa', fontSize:13, cursor:'pointer' }}>
+            style={{ padding:'10px 20px', borderRadius:9, border:'0.5px solid rgba(15,23,42,0.12)',
+              background:'rgba(15,23,42,0.05)', color:'var(--ad-muted)', fontSize:13, cursor:'pointer' }}>
             취소
           </button>
         </div>
@@ -275,38 +275,38 @@ function TenantDetailModal({ tenant, saving, onClose, onSave }) {
     draft.is_external_visible !== (tenant.is_external_visible === true) ||
     draft.is_active !== (tenant.is_active !== false)
 
-  const row = { display:'flex', alignItems:'center', justifyContent:'space-between', padding:'11px 0', borderBottom:'0.5px solid rgba(255,255,255,0.06)' }
-  const label = { fontSize:12, color:'#7a8aaa' }
-  const val = { fontSize:12, color:'#e2e8f4', fontWeight:500 }
+  const row = { display:'flex', alignItems:'center', justifyContent:'space-between', padding:'11px 0', borderBottom:'0.5px solid rgba(15,23,42,0.08)' }
+  const label = { fontSize:12, color:'var(--ad-muted)' }
+  const val = { fontSize:12, color:'var(--ad-text)', fontWeight:500 }
   const seg = (active, color) => ({ padding:'6px 14px', borderRadius:7, fontSize:12, fontWeight:600, cursor:'pointer',
-    border:`0.5px solid ${active?color.bd:'rgba(255,255,255,0.1)'}`, background:active?color.bg:'rgba(255,255,255,0.05)', color:active?color.tx:'#7a8aaa' })
+    border:`0.5px solid ${active?color.bd:'rgba(15,23,42,0.12)'}`, background:active?color.bg:'rgba(15,23,42,0.06)', color:active?color.tx:'var(--ad-muted)' })
   return (
     <div style={{ position:'fixed', inset:0, zIndex:10000, background:'rgba(0,0,0,0.7)',
       display:'flex', alignItems:'center', justifyContent:'center', padding:16 }}>
-      <div style={{ background:'#0d1829', border:'0.5px solid rgba(255,255,255,0.1)', borderRadius:14,
+      <div style={{ background:'var(--ad-card)', border:'0.5px solid rgba(15,23,42,0.12)', borderRadius:14,
         width:'100%', maxWidth:420, maxHeight:'88vh', overflowY:'auto', boxShadow:'0 12px 40px rgba(0,0,0,0.5)' }}>
         {/* 헤더 */}
-        <div style={{ display:'flex', alignItems:'center', gap:10, padding:'18px 22px 14px', borderBottom:'0.5px solid rgba(255,255,255,0.08)' }}>
+        <div style={{ display:'flex', alignItems:'center', gap:10, padding:'18px 22px 14px', borderBottom:'0.5px solid rgba(15,23,42,0.10)' }}>
           <div style={{ flex:1, minWidth:0 }}>
-            <div style={{ fontSize:11, color:'#60a5fa', fontFamily:'monospace' }}>{tenant.tenant_id}</div>
-            <div style={{ fontSize:11, color:'#4a5a7a', marginTop:2 }}>회원사 정보 수정</div>
+            <div style={{ fontSize:11, color:'#2563eb', fontFamily:'monospace' }}>{tenant.tenant_id}</div>
+            <div style={{ fontSize:11, color:'var(--ad-sub)', marginTop:2 }}>회원사 정보 수정</div>
           </div>
-          <button onClick={onClose} style={{ background:'none', border:'none', cursor:'pointer', color:'#4a5a7a', padding:4 }}><X size={18} /></button>
+          <button onClick={onClose} style={{ background:'none', border:'none', cursor:'pointer', color:'var(--ad-sub)', padding:4 }}><X size={18} /></button>
         </div>
 
         {/* 편집 영역 */}
         <div style={{ padding:'14px 22px 6px' }}>
           <div style={{ marginBottom:14 }}>
-            <label style={{ fontSize:11, color:'#7a8aaa', display:'block', marginBottom:5 }}>회원사명 *</label>
+            <label style={{ fontSize:11, color:'var(--ad-muted)', display:'block', marginBottom:5 }}>회원사명 *</label>
             <input value={draft.tenant_name} onChange={e => set('tenant_name', e.target.value)}
-              style={{ width:'100%', padding:'9px 12px', background:'#0b1424', border:'0.5px solid rgba(255,255,255,0.1)',
-                borderRadius:8, color:'#e2e8f4', fontSize:13, fontWeight:600, outline:'none', boxSizing:'border-box' }} />
+              style={{ width:'100%', padding:'9px 12px', background:'var(--ad-card)', border:'0.5px solid rgba(15,23,42,0.12)',
+                borderRadius:8, color:'var(--ad-text)', fontSize:13, fontWeight:600, outline:'none', boxSizing:'border-box' }} />
           </div>
           <div style={{ marginBottom:4 }}>
-            <label style={{ fontSize:11, color:'#7a8aaa', display:'block', marginBottom:5 }}>회원구분</label>
+            <label style={{ fontSize:11, color:'var(--ad-muted)', display:'block', marginBottom:5 }}>회원구분</label>
             <select value={draft.member_type} onChange={e => set('member_type', Number(e.target.value))}
-              style={{ width:'100%', padding:'9px 12px', background:'#0b1424', border:'0.5px solid rgba(255,255,255,0.1)',
-                borderRadius:8, color:'#e2e8f4', fontSize:12, fontWeight:600, outline:'none', cursor:'pointer', boxSizing:'border-box' }}>
+              style={{ width:'100%', padding:'9px 12px', background:'var(--ad-card)', border:'0.5px solid rgba(15,23,42,0.12)',
+                borderRadius:8, color:'var(--ad-text)', fontSize:12, fontWeight:600, outline:'none', cursor:'pointer', boxSizing:'border-box' }}>
               {TENANT_TYPE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
           </div>
@@ -315,7 +315,7 @@ function TenantDetailModal({ tenant, saving, onClose, onSave }) {
         {/* 조회 정보 */}
         <div style={{ padding:'6px 22px' }}>
           <div style={row}><span style={label}>회원수</span><span style={val}>{tenant.user_count ?? 0}명</span></div>
-          <div style={{ ...row, borderBottom:'none' }}><span style={label}>승인 대기</span><span style={{ ...val, color:Number(tenant.pending_count)>0?'#fbbf24':'#e2e8f4' }}>{Number(tenant.pending_count)>0?`${tenant.pending_count}명`:'—'}</span></div>
+          <div style={{ ...row, borderBottom:'none' }}><span style={label}>승인 대기</span><span style={{ ...val, color:Number(tenant.pending_count)>0?'#d97706':'var(--ad-text)' }}>{Number(tenant.pending_count)>0?`${tenant.pending_count}명`:'—'}</span></div>
         </div>
 
         {/* 토글 (로컬) */}
@@ -323,24 +323,24 @@ function TenantDetailModal({ tenant, saving, onClose, onSave }) {
           <div style={row}>
             <span style={label}>협업 노출</span>
             <div style={{ display:'flex', gap:6 }}>
-              <button onClick={() => set('is_external_visible', true)}  style={seg(draft.is_external_visible, { bd:'rgba(52,211,153,0.3)', bg:'rgba(52,211,153,0.12)', tx:'#34d399' })}>노출</button>
+              <button onClick={() => set('is_external_visible', true)}  style={seg(draft.is_external_visible, { bd:'rgba(52,211,153,0.3)', bg:'rgba(52,211,153,0.12)', tx:'#059669' })}>노출</button>
               <button onClick={() => set('is_external_visible', false)} style={seg(!draft.is_external_visible, { bd:'rgba(148,163,184,0.3)', bg:'rgba(148,163,184,0.12)', tx:'#cbd5e1' })}>숨김</button>
             </div>
           </div>
           <div style={{ ...row, borderBottom:'none' }}>
             <span style={label}>활성 상태</span>
             <div style={{ display:'flex', gap:6 }}>
-              <button onClick={() => set('is_active', true)}  style={seg(draft.is_active,  { bd:'rgba(52,211,153,0.3)', bg:'rgba(52,211,153,0.12)', tx:'#34d399' })}>활성</button>
-              <button onClick={() => set('is_active', false)} style={seg(!draft.is_active, { bd:'rgba(248,113,113,0.3)', bg:'rgba(248,113,113,0.12)', tx:'#f87171' })}>비활성</button>
+              <button onClick={() => set('is_active', true)}  style={seg(draft.is_active,  { bd:'rgba(52,211,153,0.3)', bg:'rgba(52,211,153,0.12)', tx:'#059669' })}>활성</button>
+              <button onClick={() => set('is_active', false)} style={seg(!draft.is_active, { bd:'rgba(248,113,113,0.3)', bg:'rgba(248,113,113,0.12)', tx:'#dc2626' })}>비활성</button>
             </div>
           </div>
         </div>
 
         {/* 저장/취소 */}
-        <div style={{ display:'flex', gap:8, padding:'14px 22px 22px', borderTop:'0.5px solid rgba(255,255,255,0.08)' }}>
+        <div style={{ display:'flex', gap:8, padding:'14px 22px 22px', borderTop:'0.5px solid rgba(15,23,42,0.10)' }}>
           <button onClick={onClose}
-            style={{ padding:'11px 18px', borderRadius:8, border:'0.5px solid rgba(255,255,255,0.1)',
-              background:'rgba(255,255,255,0.05)', color:'#7a8aaa', fontSize:13, cursor:'pointer', fontFamily:'inherit' }}>
+            style={{ padding:'11px 18px', borderRadius:8, border:'0.5px solid rgba(15,23,42,0.12)',
+              background:'rgba(15,23,42,0.06)', color:'var(--ad-muted)', fontSize:13, cursor:'pointer', fontFamily:'inherit' }}>
             취소
           </button>
           <button onClick={() => onSave(tenant, draft)} disabled={saving || !dirty || !draft.tenant_name.trim()}
@@ -455,7 +455,7 @@ export default function AdminTenants() {
   }
 
   if (loading) return (
-    <div style={{ display:'flex', alignItems:'center', justifyContent:'center', height:200, color:'#4a5a7a' }}>
+    <div style={{ display:'flex', alignItems:'center', justifyContent:'center', height:200, color:'var(--ad-sub)' }}>
       <RefreshCw size={20} style={{ animation:'spin 1s linear infinite' }} />
       <style>{`@keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}`}</style>
     </div>
@@ -475,12 +475,12 @@ export default function AdminTenants() {
       {/* 요약 카드 */}
       <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:10 }}>
         {[
-          { label:'전체 회원사', value:tenants.length, color:'#60a5fa' },
-          { label:'활성',        value:tenants.filter(t=>t.is_active).length,  color:'#34d399' },
-          { label:'비활성',      value:tenants.filter(t=>!t.is_active).length, color:'#f87171' },
+          { label:'전체 회원사', value:tenants.length, color:'#2563eb' },
+          { label:'활성',        value:tenants.filter(t=>t.is_active).length,  color:'#059669' },
+          { label:'비활성',      value:tenants.filter(t=>!t.is_active).length, color:'#dc2626' },
         ].map(c => (
           <div key={c.label} style={S.card}>
-            <div style={{ fontSize:10, color:'#4a5a7a', marginBottom:4 }}>{c.label}</div>
+            <div style={{ fontSize:10, color:'var(--ad-sub)', marginBottom:4 }}>{c.label}</div>
             <div style={{ fontSize:22, fontWeight:500, color:c.color }}>{c.value}</div>
           </div>
         ))}
@@ -489,11 +489,11 @@ export default function AdminTenants() {
       {/* 검색 + 등록 버튼 */}
       <div style={{ display:'flex', gap:10 }}>
         <div style={{ position:'relative', flex:1 }}>
-          <Search size={13} style={{ position:'absolute', left:10, top:'50%', transform:'translateY(-50%)', color:'#4a5a7a' }} />
+          <Search size={13} style={{ position:'absolute', left:10, top:'50%', transform:'translateY(-50%)', color:'var(--ad-sub)' }} />
           <input value={q} onChange={e => setQ(e.target.value)}
             placeholder="회원사명 또는 코드 검색..."
-            style={{ width:'100%', padding:'8px 10px 8px 32px', background:'#0d1829',
-              border:'0.5px solid rgba(255,255,255,0.1)', borderRadius:8, color:'#e2e8f4',
+            style={{ width:'100%', padding:'8px 10px 8px 32px', background:'var(--ad-card)',
+              border:'0.5px solid rgba(15,23,42,0.12)', borderRadius:8, color:'var(--ad-text)',
               fontSize:12, outline:'none', boxSizing:'border-box' }} />
         </div>
         <button onClick={() => setModal('new')}
@@ -509,31 +509,31 @@ export default function AdminTenants() {
         <div style={{ overflowX:'auto' }}>
           <table style={{ width:'100%', borderCollapse:'collapse', fontSize:12 }}>
             <thead>
-              <tr style={{ background:'rgba(255,255,255,0.03)', borderBottom:'0.5px solid rgba(255,255,255,0.08)' }}>
+              <tr style={{ background:'rgba(15,23,42,0.04)', borderBottom:'0.5px solid rgba(15,23,42,0.10)' }}>
                 {['코드','회원사명','회원구분','회원수','대기','협업 노출','톡 담당자','상태',''].map((h,i) => (
                   <th key={i} style={{ padding:'10px 14px', textAlign:'left',
-                    fontSize:10, fontWeight:500, color:'#4a5a7a', whiteSpace:'nowrap' }}>{h}</th>
+                    fontSize:10, fontWeight:500, color:'var(--ad-sub)', whiteSpace:'nowrap' }}>{h}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {filtered.map(t => (
                 <tr key={t.id} onClick={() => setDetail(t)}
-                  style={{ borderBottom:'0.5px solid rgba(255,255,255,0.05)', cursor:'pointer' }}
-                  onMouseEnter={e => e.currentTarget.style.background='rgba(255,255,255,0.03)'}
+                  style={{ borderBottom:'0.5px solid rgba(15,23,42,0.06)', cursor:'pointer' }}
+                  onMouseEnter={e => e.currentTarget.style.background='rgba(15,23,42,0.04)'}
                   onMouseLeave={e => e.currentTarget.style.background='transparent'}>
 
                   {/* 코드 */}
                   <td style={{ padding:'10px 14px' }}>
                     <span style={{ fontSize:10, padding:'2px 7px', borderRadius:5,
-                      background:'rgba(96,165,250,0.1)', color:'#60a5fa', fontFamily:'monospace' }}>
+                      background:'rgba(96,165,250,0.1)', color:'#2563eb', fontFamily:'monospace' }}>
                       {t.tenant_id}
                     </span>
                   </td>
 
                   {/* 이름 */}
                   <td style={{ padding:'10px 14px' }}>
-                    <span style={{ color:'#e2e8f4', fontWeight:500 }}>{t.tenant_name}</span>
+                    <span style={{ color:'var(--ad-text)', fontWeight:500 }}>{t.tenant_name}</span>
                   </td>
 
                   {/* 회원구분 — member_type 레이블 */}
@@ -541,21 +541,21 @@ export default function AdminTenants() {
                     <TenantTypeBadge value={t.tenant_type ?? t.member_type} />
                   </td>
 
-                  <td style={{ padding:'10px 14px', color:'#7a8aaa' }}>{t.user_count}</td>
+                  <td style={{ padding:'10px 14px', color:'var(--ad-muted)' }}>{t.user_count}</td>
                   <td style={{ padding:'10px 14px' }}>
                     {Number(t.pending_count) > 0
                       ? <span style={{ fontSize:9, padding:'1px 6px', borderRadius:4,
-                          background:'rgba(251,191,36,0.15)', color:'#fbbf24' }}>
+                          background:'rgba(251,191,36,0.15)', color:'#d97706' }}>
                           {t.pending_count}명
                         </span>
-                      : <span style={{ color:'#4a5a7a' }}>—</span>}
+                      : <span style={{ color:'var(--ad-sub)' }}>—</span>}
                   </td>
 
                   {/* 협업 노출 (조회 전용) */}
                   <td style={{ padding:'10px 14px' }}>
                     {t.is_external_visible === true
-                      ? <span style={{ display:'inline-flex', alignItems:'center', gap:4, fontSize:10, color:'#34d399' }}><Eye size={11}/> 노출</span>
-                      : <span style={{ display:'inline-flex', alignItems:'center', gap:4, fontSize:10, color:'#4a5a7a' }}><EyeOff size={11}/> 숨김</span>}
+                      ? <span style={{ display:'inline-flex', alignItems:'center', gap:4, fontSize:10, color:'#059669' }}><Eye size={11}/> 노출</span>
+                      : <span style={{ display:'inline-flex', alignItems:'center', gap:4, fontSize:10, color:'var(--ad-sub)' }}><EyeOff size={11}/> 숨김</span>}
                   </td>
 
                   {/* [NEW 2026-11-24] 톡 담당자 — ERP 회원사만 지정 가능 */}
@@ -564,17 +564,17 @@ export default function AdminTenants() {
                       <button onClick={e => { e.stopPropagation(); setAdminsFor(t) }}
                         style={{ display:'inline-flex', alignItems:'center', gap:4, padding:'3px 8px', borderRadius:6,
                           border:'0.5px solid rgba(96,165,250,0.3)', background:'rgba(96,165,250,0.08)',
-                          color: adminCounts[t.id] ? '#60a5fa' : '#fbbf24', fontSize:10, fontWeight:600, cursor:'pointer' }}>
+                          color: adminCounts[t.id] ? '#2563eb' : '#d97706', fontSize:10, fontWeight:600, cursor:'pointer' }}>
                         <UserCog size={11} /> {adminCounts[t.id] ? `${adminCounts[t.id]}명` : '미지정'}
                       </button>
-                    ) : <span style={{ color:'#4a5a7a' }}>—</span>}
+                    ) : <span style={{ color:'var(--ad-sub)' }}>—</span>}
                   </td>
 
                   {/* 상태 */}
                   <td style={{ padding:'10px 14px' }}><Badge active={t.is_active} /></td>
 
                   {/* 상세 진입 표시 */}
-                  <td style={{ padding:'10px 14px', textAlign:'right', color:'#4a5a7a' }}>
+                  <td style={{ padding:'10px 14px', textAlign:'right', color:'var(--ad-sub)' }}>
                     <ChevronRight size={14} />
                   </td>
                 </tr>
@@ -582,7 +582,7 @@ export default function AdminTenants() {
             </tbody>
           </table>
           {filtered.length === 0 && (
-            <div style={{ padding:32, textAlign:'center', color:'#4a5a7a', fontSize:12 }}>
+            <div style={{ padding:32, textAlign:'center', color:'var(--ad-sub)', fontSize:12 }}>
               검색 결과가 없습니다
             </div>
           )}

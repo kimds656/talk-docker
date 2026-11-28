@@ -13,6 +13,7 @@ import useStore from '../../store/useStore'
 import OrgManagementTab from './OrgManagementTab'
 import BlockListTab from './BlockListTab'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
+import { appConfirm } from '../ui/AppDialog'   // 브라우저 기본 confirm 대신 앱 팝업
 
 
 // ── UI 부품 ───────────────────────────────────────────────
@@ -520,7 +521,7 @@ export default function SettingsModal({ user, settings, onUpdate, onClose, onPro
   // ── 아바타 초기화 → 기본 아이콘(사람 실루엣)으로 되돌리기 ─────────
   const onAvatarReset = async () => {
     if (!previewUrl && !user?.avatarUrl) return notify('이미 기본 아이콘입니다', 'err')
-    if (!window.confirm('프로필 사진을 기본 아이콘으로 초기화하시겠습니까?')) return
+    if (!await appConfirm('프로필 사진을 기본 아이콘으로 초기화하시겠습니까?')) return
     setBusy(true)
     try {
       const r = await fetch('/talk/api/users/me/avatar', {

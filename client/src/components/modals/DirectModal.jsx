@@ -12,6 +12,7 @@ import { userAPI, blockAPI } from '../../api'
 import Avatar from '../ui/Avatar'
 import { displayName as getDisplayName } from '../../utils/user'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
+import { appConfirm } from '../ui/AppDialog'   // 브라우저 기본 confirm 대신 앱 팝업
 
 const TABS = [
   { key: 'all',      label: '전체' },
@@ -36,7 +37,7 @@ export default function DirectModal({ onClose, onStart, onBlock, onInvitePartner
 
   const handleBlock = async (e, u) => {
     e.stopPropagation()
-    if (!confirm(`${u.username}님을 차단하시겠습니까?\n차단 시 해당 사용자는 나에게 1:1 채팅을 시작할 수 없습니다.`)) return
+    if (!await appConfirm(`${u.username}님을 차단하시겠습니까?\n차단 시 해당 사용자는 나에게 1:1 채팅을 시작할 수 없습니다.`)) return
     setBlocking(u.id)
     try {
       await blockAPI.block(u.id)

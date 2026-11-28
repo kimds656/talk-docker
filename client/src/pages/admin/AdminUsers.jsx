@@ -7,6 +7,7 @@ import { Search, Unlock, Check, X, RefreshCw,
   KeyRound, UserCheck, UserX, ShieldAlert, Globe, GlobeLock,
   Eye, EyeOff, Bell, BellOff, ChevronRight as ChevRight, UserPlus, Plus, ImagePlus, Trash2, Pencil, Save } from 'lucide-react'
 import { adminAPI } from '../../api/adminApi'
+import { appConfirm } from '../../components/ui/AppDialog'   // 브라우저 기본 confirm 대신 앱 팝업
 
 // 모달 열림 동안 배경 스크롤 잠금 (다른 영역 비활성 효과)
 function useLockScroll() {
@@ -18,17 +19,17 @@ function useLockScroll() {
 }
 
 const S = {
-  CARD: { background:'#0d1829', border:'0.5px solid rgba(255,255,255,0.07)', borderRadius:10, padding:'12px 14px' },
-  TH:   { padding:'8px 12px', fontSize:10, fontWeight:600, color:'#4a5a7a', textAlign:'left', borderBottom:'0.5px solid rgba(255,255,255,0.07)' },
-  TD:   { padding:'10px 12px', fontSize:12, borderBottom:'0.5px solid rgba(255,255,255,0.05)', verticalAlign:'middle' },
+  CARD: { background:'var(--ad-card)', border:'0.5px solid rgba(15,23,42,0.10)', borderRadius:10, padding:'12px 14px' },
+  TH:   { padding:'8px 12px', fontSize:10, fontWeight:600, color:'var(--ad-sub)', textAlign:'left', borderBottom:'0.5px solid rgba(15,23,42,0.10)' },
+  TD:   { padding:'10px 12px', fontSize:12, borderBottom:'0.5px solid rgba(15,23,42,0.06)', verticalAlign:'middle' },
 }
 
 function StatusBadge({ user }) {
-  if (user.is_active === false) return <span style={{ fontSize:9, fontWeight:600, padding:'2px 7px', borderRadius:5, background:'rgba(251,191,36,0.15)', color:'#fbbf24' }}>비활성</span>
-  if (user.withdrawal_requested_at) return <span style={{ fontSize:9, fontWeight:600, padding:'2px 7px', borderRadius:5, background:'rgba(239,68,68,0.15)', color:'#f87171' }}>탈퇴신청</span>
-  if (user.is_locked)           return <span style={{ fontSize:9, fontWeight:600, padding:'2px 7px', borderRadius:5, background:'rgba(248,113,113,0.15)', color:'#f87171' }}>잠금</span>
-  if (!user.is_approved) return <span style={{ fontSize:9, fontWeight:600, padding:'2px 7px', borderRadius:5, background:'rgba(251,191,36,0.15)', color:'#fbbf24' }}>대기</span>
-  return                        <span style={{ fontSize:9, fontWeight:600, padding:'2px 7px', borderRadius:5, background:'rgba(52,211,153,0.15)', color:'#34d399' }}>정상</span>
+  if (user.is_active === false) return <span style={{ fontSize:9, fontWeight:600, padding:'2px 7px', borderRadius:5, background:'rgba(251,191,36,0.15)', color:'#d97706' }}>비활성</span>
+  if (user.withdrawal_requested_at) return <span style={{ fontSize:9, fontWeight:600, padding:'2px 7px', borderRadius:5, background:'rgba(239,68,68,0.15)', color:'#dc2626' }}>탈퇴신청</span>
+  if (user.is_locked)           return <span style={{ fontSize:9, fontWeight:600, padding:'2px 7px', borderRadius:5, background:'rgba(248,113,113,0.15)', color:'#dc2626' }}>잠금</span>
+  if (!user.is_approved) return <span style={{ fontSize:9, fontWeight:600, padding:'2px 7px', borderRadius:5, background:'rgba(251,191,36,0.15)', color:'#d97706' }}>대기</span>
+  return                        <span style={{ fontSize:9, fontWeight:600, padding:'2px 7px', borderRadius:5, background:'rgba(52,211,153,0.15)', color:'#059669' }}>정상</span>
 }
 
 // ── 비밀번호 초기화 모달 (상세 모달에서 호출) ──
@@ -52,21 +53,21 @@ function ResetPwModal({ user, onClose, onDone }) {
     <div style={{ position:'fixed', inset:0, zIndex:10001, background:'rgba(0,0,0,0.7)',
       display:'flex', alignItems:'center', justifyContent:'center', padding:16 }}
       >
-      <div style={{ background:'#0d1829', border:'0.5px solid rgba(255,255,255,0.1)',
+      <div style={{ background:'var(--ad-card)', border:'0.5px solid rgba(15,23,42,0.12)',
         borderRadius:14, padding:24, width:'100%', maxWidth:360, boxShadow:'0 12px 40px rgba(0,0,0,0.5)' }}>
         <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:12 }}>
-          <KeyRound size={15} style={{ color:'#fbbf24' }} />
-          <span style={{ fontWeight:600, color:'#e2e8f4' }}>비밀번호 초기화</span>
+          <KeyRound size={15} style={{ color:'#d97706' }} />
+          <span style={{ fontWeight:600, color:'var(--ad-text)' }}>비밀번호 초기화</span>
         </div>
-        <p style={{ fontSize:12, color:'#7a8aaa', marginBottom:14 }}>
-          <span style={{ fontWeight:600, color:'#e2e8f4' }}>{user.username}</span> ({user.email})
+        <p style={{ fontSize:12, color:'var(--ad-muted)', marginBottom:14 }}>
+          <span style={{ fontWeight:600, color:'var(--ad-text)' }}>{user.username}</span> ({user.email})
         </p>
         {err && <div style={{ marginBottom:10, padding:'8px 12px', borderRadius:8,
-          background:'rgba(248,113,113,0.1)', color:'#f87171', fontSize:12 }}>{err}</div>}
+          background:'rgba(248,113,113,0.1)', color:'#dc2626', fontSize:12 }}>{err}</div>}
         <input type="password" value={pw} onChange={e => setPw(e.target.value)}
           onKeyDown={e => e.key==='Enter' && submit()} placeholder="새 비밀번호 (8자 이상)" autoFocus
-          style={{ width:'100%', padding:'9px 12px', background:'#0b1424',
-            border:'0.5px solid rgba(255,255,255,0.1)', borderRadius:8, color:'#e2e8f4',
+          style={{ width:'100%', padding:'9px 12px', background:'var(--ad-card)',
+            border:'0.5px solid rgba(15,23,42,0.12)', borderRadius:8, color:'var(--ad-text)',
             fontSize:12, outline:'none', marginBottom:14, boxSizing:'border-box' }} />
         {Number(user.login_fail_count) > 0 && (
           <label style={{ display:'flex', alignItems:'center', gap:7, marginBottom:12,
@@ -74,18 +75,18 @@ function ResetPwModal({ user, onClose, onDone }) {
             background:'rgba(239,68,68,0.07)', border:'0.5px solid rgba(239,68,68,0.2)',
             cursor:'pointer', userSelect:'none' }}>
             <input type="checkbox" checked={clearFail} onChange={e => setClearFail(e.target.checked)}
-              style={{ accentColor:'#f87171', width:13, height:13 }} />
-            <span style={{ fontSize:11, color:'#f87171' }}>비밀번호 오류횟수 초기화 ({user.login_fail_count}회 → 0회)</span>
+              style={{ accentColor:'#dc2626', width:13, height:13 }} />
+            <span style={{ fontSize:11, color:'#dc2626' }}>비밀번호 오류횟수 초기화 ({user.login_fail_count}회 → 0회)</span>
           </label>
         )}
         <div style={{ display:'flex', gap:8 }}>
           <button onClick={onClose}
-            style={{ padding:'10px 16px', borderRadius:8, border:'0.5px solid rgba(255,255,255,0.1)',
-              background:'rgba(255,255,255,0.05)', color:'#7a8aaa', fontSize:12, cursor:'pointer', fontFamily:'inherit' }}>
+            style={{ padding:'10px 16px', borderRadius:8, border:'0.5px solid rgba(15,23,42,0.12)',
+              background:'rgba(15,23,42,0.06)', color:'var(--ad-muted)', fontSize:12, cursor:'pointer', fontFamily:'inherit' }}>
             취소
           </button>
           <button onClick={submit} disabled={busy}
-            style={{ flex:1, padding:10, borderRadius:8, border:'none', background:'#fbbf24',
+            style={{ flex:1, padding:10, borderRadius:8, border:'none', background:'#d97706',
               color:'#422006', fontSize:12, fontWeight:700, cursor:busy?'not-allowed':'pointer', opacity:busy?0.6:1,
               fontFamily:'inherit', display:'flex', alignItems:'center', justifyContent:'center', gap:5 }}>
             🔑 {busy ? '처리 중...' : '비밀번호 초기화'}
@@ -104,10 +105,10 @@ function UserCreateModal({ tenants, onClose, onCreated }) {
   const [busy, setBusy] = useState(false)
   const [err, setErr]   = useState('')
   const set = (k,v) => setForm(f => ({ ...f, [k]: v }))
-  const inputStyle = { width:'100%', padding:'9px 12px', background:'#0b1424',
-    border:'0.5px solid rgba(255,255,255,0.1)', borderRadius:8, color:'#e2e8f4',
+  const inputStyle = { width:'100%', padding:'9px 12px', background:'var(--ad-card)',
+    border:'0.5px solid rgba(15,23,42,0.12)', borderRadius:8, color:'var(--ad-text)',
     fontSize:12, outline:'none', boxSizing:'border-box' }
-  const labelStyle = { fontSize:11, color:'#7a8aaa', marginBottom:5, display:'block' }
+  const labelStyle = { fontSize:11, color:'var(--ad-muted)', marginBottom:5, display:'block' }
 
   const submit = async () => {
     if (!form.tenant_id) return setErr('회원사를 선택하세요')
@@ -130,14 +131,14 @@ function UserCreateModal({ tenants, onClose, onCreated }) {
     <div style={{ position:'fixed', inset:0, zIndex:10000, background:'rgba(0,0,0,0.7)',
       display:'flex', alignItems:'center', justifyContent:'center', padding:16 }}
       >
-      <div style={{ background:'#0d1829', border:'0.5px solid rgba(255,255,255,0.1)', borderRadius:14,
+      <div style={{ background:'var(--ad-card)', border:'0.5px solid rgba(15,23,42,0.12)', borderRadius:14,
         padding:24, width:'100%', maxWidth:400, boxShadow:'0 12px 40px rgba(0,0,0,0.5)' }}>
         <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:16 }}>
-          <UserPlus size={16} style={{ color:'#60a5fa' }} />
-          <span style={{ fontWeight:600, color:'#e2e8f4', fontSize:15 }}>회원 등록</span>
+          <UserPlus size={16} style={{ color:'#2563eb' }} />
+          <span style={{ fontWeight:600, color:'var(--ad-text)', fontSize:15 }}>회원 등록</span>
         </div>
         {err && <div style={{ marginBottom:12, padding:'8px 12px', borderRadius:8,
-          background:'rgba(248,113,113,0.1)', color:'#f87171', fontSize:12 }}>{err}</div>}
+          background:'rgba(248,113,113,0.1)', color:'#dc2626', fontSize:12 }}>{err}</div>}
 
         <div style={{ marginBottom:12 }}>
           <label style={labelStyle}>회원사 *</label>
@@ -150,7 +151,7 @@ function UserCreateModal({ tenants, onClose, onCreated }) {
             const t = tenants.find(x => x.id === form.tenant_id)
             const mt = t ? (t.tenant_type ?? t.member_type) : null
             const lbl = mt===0?'시스템':mt===1?'ERP회원사':mt===2?'파트너':mt===3?'일반회원':mt===9?'1회성':null
-            return lbl ? <div style={{ fontSize:11, color:'#4a5a7a', marginTop:5 }}>회원구분: <span style={{ color:'#60a5fa' }}>{lbl}</span> (회원사에 따라 자동)</div> : null
+            return lbl ? <div style={{ fontSize:11, color:'var(--ad-sub)', marginTop:5 }}>회원구분: <span style={{ color:'#2563eb' }}>{lbl}</span> (회원사에 따라 자동)</div> : null
           })()}
         </div>
         <div style={{ marginBottom:12 }}>
@@ -171,17 +172,17 @@ function UserCreateModal({ tenants, onClose, onCreated }) {
         {/* 옵션 토글 */}
         <div style={{ display:'flex', flexDirection:'column', gap:8, marginBottom:18 }}>
           {[
-            { k:'is_active',           label:'활성 상태',   on:'#34d399', onBg:'rgba(52,211,153,0.12)', onBd:'rgba(52,211,153,0.35)' },
-            { k:'is_external_visible', label:'외부 공개',   on:'#34d399', onBg:'rgba(52,211,153,0.12)', onBd:'rgba(52,211,153,0.35)' },
-            { k:'is_notify_sender',    label:'알림 발신자', on:'#60a5fa', onBg:'rgba(96,165,250,0.12)', onBd:'rgba(96,165,250,0.35)' },
+            { k:'is_active',           label:'활성 상태',   on:'#059669', onBg:'rgba(52,211,153,0.12)', onBd:'rgba(52,211,153,0.35)' },
+            { k:'is_external_visible', label:'외부 공개',   on:'#059669', onBg:'rgba(52,211,153,0.12)', onBd:'rgba(52,211,153,0.35)' },
+            { k:'is_notify_sender',    label:'알림 발신자', on:'#2563eb', onBg:'rgba(96,165,250,0.12)', onBd:'rgba(96,165,250,0.35)' },
           ].map(o => (
             <div key={o.k} style={{ display:'flex', alignItems:'center', justifyContent:'space-between' }}>
-              <span style={{ fontSize:12, color:'#7a8aaa' }}>{o.label}</span>
+              <span style={{ fontSize:12, color:'var(--ad-muted)' }}>{o.label}</span>
               <button type="button" onClick={() => set(o.k, !form[o.k])}
                 style={{ display:'flex', alignItems:'center', gap:5, padding:'6px 12px', borderRadius:7,
-                  border:`0.5px solid ${form[o.k]?o.onBd:'rgba(255,255,255,0.1)'}`,
-                  background: form[o.k]?o.onBg:'rgba(255,255,255,0.05)',
-                  color: form[o.k]?o.on:'#7a8aaa', fontSize:12, fontWeight:600, cursor:'pointer', fontFamily:'inherit' }}>
+                  border:`0.5px solid ${form[o.k]?o.onBd:'rgba(15,23,42,0.12)'}`,
+                  background: form[o.k]?o.onBg:'rgba(15,23,42,0.06)',
+                  color: form[o.k]?o.on:'var(--ad-muted)', fontSize:12, fontWeight:600, cursor:'pointer', fontFamily:'inherit' }}>
                 {form[o.k] ? 'ON' : 'OFF'}
               </button>
             </div>
@@ -190,8 +191,8 @@ function UserCreateModal({ tenants, onClose, onCreated }) {
 
         <div style={{ display:'flex', gap:8 }}>
           <button onClick={onClose}
-            style={{ padding:'10px 16px', borderRadius:8, border:'0.5px solid rgba(255,255,255,0.1)',
-              background:'rgba(255,255,255,0.05)', color:'#7a8aaa', fontSize:12, cursor:'pointer', fontFamily:'inherit' }}>
+            style={{ padding:'10px 16px', borderRadius:8, border:'0.5px solid rgba(15,23,42,0.12)',
+              background:'rgba(15,23,42,0.06)', color:'var(--ad-muted)', fontSize:12, cursor:'pointer', fontFamily:'inherit' }}>
             취소
           </button>
           <button onClick={submit} disabled={busy}
@@ -227,14 +228,14 @@ function UserDetailModal({ user, busy, onClose, onApprove, onUnlock, onClearFail
     })
   }, [user.id])
   const set = (k,v) => setDraft(d => ({ ...d, [k]: v }))
-  const row = { display:'flex', alignItems:'center', justifyContent:'space-between', padding:'11px 0', borderBottom:'0.5px solid rgba(255,255,255,0.06)' }
-  const label = { fontSize:12, color:'#7a8aaa' }
-  const val = { fontSize:12, color:'#e2e8f4', fontWeight:500 }
+  const row = { display:'flex', alignItems:'center', justifyContent:'space-between', padding:'11px 0', borderBottom:'0.5px solid rgba(15,23,42,0.08)' }
+  const label = { fontSize:12, color:'var(--ad-muted)' }
+  const val = { fontSize:12, color:'var(--ad-text)', fontWeight:500 }
   const btn = (bg, color, bd) => ({ display:'flex', alignItems:'center', gap:5, padding:'7px 12px',
     borderRadius:7, border:`0.5px solid ${bd}`, background:bg, color, fontSize:12, fontWeight:600,
     cursor: busy ? 'not-allowed':'pointer', opacity: busy?0.6:1, fontFamily:'inherit' })
   const seg = (active, color) => ({ padding:'6px 14px', borderRadius:7, fontSize:12, fontWeight:600, cursor:'pointer',
-    border:`0.5px solid ${active?color.bd:'rgba(255,255,255,0.1)'}`, background:active?color.bg:'rgba(255,255,255,0.05)', color:active?color.tx:'#7a8aaa' })
+    border:`0.5px solid ${active?color.bd:'rgba(15,23,42,0.12)'}`, background:active?color.bg:'rgba(15,23,42,0.06)', color:active?color.tx:'var(--ad-muted)' })
   const selT = tenants.find(t => t.id === draft.tenant_id)
   const smt = selT ? (selT.tenant_type ?? selT.member_type) : (user.member_type ?? user.memberType)
   const dirty =
@@ -246,62 +247,62 @@ function UserDetailModal({ user, busy, onClose, onApprove, onUnlock, onClearFail
   return (
     <div style={{ position:'fixed', inset:0, zIndex:10000, background:'rgba(0,0,0,0.7)',
       display:'flex', alignItems:'center', justifyContent:'center', padding:16 }}>
-      <div style={{ background:'#0d1829', border:'0.5px solid rgba(255,255,255,0.1)', borderRadius:14,
+      <div style={{ background:'var(--ad-card)', border:'0.5px solid rgba(15,23,42,0.12)', borderRadius:14,
         width:'100%', maxWidth:440, maxHeight:'88vh', overflowY:'auto', boxShadow:'0 12px 40px rgba(0,0,0,0.5)' }}>
 
         {/* 헤더 */}
-        <div style={{ display:'flex', alignItems:'center', gap:11, padding:'18px 22px 14px', borderBottom:'0.5px solid rgba(255,255,255,0.08)' }}>
+        <div style={{ display:'flex', alignItems:'center', gap:11, padding:'18px 22px 14px', borderBottom:'0.5px solid rgba(15,23,42,0.10)' }}>
           <div style={{ width:44, height:44, borderRadius:'50%', flexShrink:0, overflow:'hidden', background:'rgba(96,165,250,0.2)',
-            display:'flex', alignItems:'center', justifyContent:'center', fontSize:16, fontWeight:700, color:'#60a5fa' }}>
+            display:'flex', alignItems:'center', justifyContent:'center', fontSize:16, fontWeight:700, color:'#2563eb' }}>
             {user.avatar_base64 ? <img src={user.avatar_base64} alt="" style={{ width:44, height:44, objectFit:'cover' }} /> : (user.username?.charAt(0))}
           </div>
           <div style={{ flex:1, minWidth:0 }}>
-            <div style={{ fontSize:15, fontWeight:600, color:'#e2e8f4', display:'flex', alignItems:'center', gap:6 }}>
+            <div style={{ fontSize:15, fontWeight:600, color:'var(--ad-text)', display:'flex', alignItems:'center', gap:6 }}>
               {user.username}
-              {user.is_admin && <span style={{ fontSize:9, padding:'1px 5px', borderRadius:4, background:'rgba(251,191,36,0.15)', color:'#fbbf24' }}>ADMIN</span>}
+              {user.is_admin && <span style={{ fontSize:9, padding:'1px 5px', borderRadius:4, background:'rgba(251,191,36,0.15)', color:'#d97706' }}>ADMIN</span>}
               <StatusBadge user={user} />
             </div>
-            <div style={{ fontSize:12, color:'#7a8aaa', marginTop:2 }}>{user.email}</div>
+            <div style={{ fontSize:12, color:'var(--ad-muted)', marginTop:2 }}>{user.email}</div>
           </div>
-          <button onClick={onClose} style={{ background:'none', border:'none', cursor:'pointer', color:'#4a5a7a', padding:4 }}><X size={18} /></button>
+          <button onClick={onClose} style={{ background:'none', border:'none', cursor:'pointer', color:'var(--ad-sub)', padding:4 }}><X size={18} /></button>
         </div>
 
         {/* 편집 영역 (저장 필요) */}
         <div style={{ padding:'14px 22px 6px' }}>
           <div style={{ marginBottom:14 }}>
-            <label style={{ fontSize:11, color:'#7a8aaa', display:'block', marginBottom:5 }}>이름 *</label>
+            <label style={{ fontSize:11, color:'var(--ad-muted)', display:'block', marginBottom:5 }}>이름 *</label>
             <input value={draft.username} onChange={e => set('username', e.target.value)}
-              style={{ width:'100%', padding:'9px 12px', background:'#0b1424', border:'0.5px solid rgba(255,255,255,0.1)',
-                borderRadius:8, color:'#e2e8f4', fontSize:13, fontWeight:600, outline:'none', boxSizing:'border-box' }} />
+              style={{ width:'100%', padding:'9px 12px', background:'var(--ad-card)', border:'0.5px solid rgba(15,23,42,0.12)',
+                borderRadius:8, color:'var(--ad-text)', fontSize:13, fontWeight:600, outline:'none', boxSizing:'border-box' }} />
           </div>
           <div style={{ marginBottom:10 }}>
-            <label style={{ fontSize:11, color:'#7a8aaa', display:'block', marginBottom:5 }}>회원사</label>
+            <label style={{ fontSize:11, color:'var(--ad-muted)', display:'block', marginBottom:5 }}>회원사</label>
             <select value={draft.tenant_id} onChange={e => set('tenant_id', e.target.value)}
-              style={{ width:'100%', padding:'9px 12px', background:'#0b1424', border:'0.5px solid rgba(255,255,255,0.1)',
-                borderRadius:8, color:'#e2e8f4', fontSize:12, fontWeight:500, outline:'none', cursor:'pointer', boxSizing:'border-box' }}>
+              style={{ width:'100%', padding:'9px 12px', background:'var(--ad-card)', border:'0.5px solid rgba(15,23,42,0.12)',
+                borderRadius:8, color:'var(--ad-text)', fontSize:12, fontWeight:500, outline:'none', cursor:'pointer', boxSizing:'border-box' }}>
               {!tenants.some(t => t.id===draft.tenant_id) && <option value={draft.tenant_id||''}>{user.tenant_name || '선택'}</option>}
               {tenants.map(t => <option key={t.id} value={t.id}>{t.tenant_name}</option>)}
             </select>
-            <div style={{ fontSize:11, color:'#4a5a7a', marginTop:5 }}>회원구분: <span style={{ color:'#60a5fa' }}>{smt===0?'시스템':smt===1?'ERP회원사':smt===2?'파트너':smt===3?'일반회원':smt===9?'1회성':'—'}</span> (회원사에 따라 자동)</div>
+            <div style={{ fontSize:11, color:'var(--ad-sub)', marginTop:5 }}>회원구분: <span style={{ color:'#2563eb' }}>{smt===0?'시스템':smt===1?'ERP회원사':smt===2?'파트너':smt===3?'일반회원':smt===9?'1회성':'—'}</span> (회원사에 따라 자동)</div>
           </div>
           <div style={row}>
             <span style={label}>외부 공개</span>
             <div style={{ display:'flex', gap:6 }}>
-              <button onClick={() => set('is_external_visible', true)}  style={seg(draft.is_external_visible,  { bd:'rgba(52,211,153,0.3)', bg:'rgba(52,211,153,0.12)', tx:'#34d399' })}>공개</button>
+              <button onClick={() => set('is_external_visible', true)}  style={seg(draft.is_external_visible,  { bd:'rgba(52,211,153,0.3)', bg:'rgba(52,211,153,0.12)', tx:'#059669' })}>공개</button>
               <button onClick={() => set('is_external_visible', false)} style={seg(!draft.is_external_visible, { bd:'rgba(148,163,184,0.3)', bg:'rgba(148,163,184,0.12)', tx:'#cbd5e1' })}>비공개</button>
             </div>
           </div>
           <div style={row}>
             <span style={label}>활성 상태</span>
             <div style={{ display:'flex', gap:6 }}>
-              <button onClick={() => set('is_active', true)}  style={seg(draft.is_active,  { bd:'rgba(52,211,153,0.3)', bg:'rgba(52,211,153,0.12)', tx:'#34d399' })}>활성</button>
-              <button onClick={() => set('is_active', false)} style={seg(!draft.is_active, { bd:'rgba(248,113,113,0.3)', bg:'rgba(248,113,113,0.12)', tx:'#f87171' })}>비활성</button>
+              <button onClick={() => set('is_active', true)}  style={seg(draft.is_active,  { bd:'rgba(52,211,153,0.3)', bg:'rgba(52,211,153,0.12)', tx:'#059669' })}>활성</button>
+              <button onClick={() => set('is_active', false)} style={seg(!draft.is_active, { bd:'rgba(248,113,113,0.3)', bg:'rgba(248,113,113,0.12)', tx:'#dc2626' })}>비활성</button>
             </div>
           </div>
           <div style={{ ...row, borderBottom:'none' }}>
-            <span style={label}>알림 발신자<span style={{ display:'block', fontSize:10, color:'#4a5a7a', marginTop:2 }}>ERP/엣셋톡 알림 발신 계정</span></span>
+            <span style={label}>알림 발신자<span style={{ display:'block', fontSize:10, color:'var(--ad-sub)', marginTop:2 }}>ERP/엣셋톡 알림 발신 계정</span></span>
             <div style={{ display:'flex', gap:6 }}>
-              <button onClick={() => set('is_notify_sender', true)}  style={seg(draft.is_notify_sender,  { bd:'rgba(96,165,250,0.35)', bg:'rgba(96,165,250,0.12)', tx:'#60a5fa' })}>ON</button>
+              <button onClick={() => set('is_notify_sender', true)}  style={seg(draft.is_notify_sender,  { bd:'rgba(96,165,250,0.35)', bg:'rgba(96,165,250,0.12)', tx:'#2563eb' })}>ON</button>
               <button onClick={() => set('is_notify_sender', false)} style={seg(!draft.is_notify_sender, { bd:'rgba(148,163,184,0.3)', bg:'rgba(148,163,184,0.12)', tx:'#cbd5e1' })}>OFF</button>
             </div>
           </div>
@@ -323,13 +324,13 @@ function UserDetailModal({ user, busy, onClose, onApprove, onUnlock, onClearFail
             <span style={label}>프로필 이미지</span>
             <div style={{ display:'flex', alignItems:'center', gap:8 }}>
               {user.avatar_base64 && <img src={user.avatar_base64} alt="" style={{ width:28, height:28, borderRadius:'50%', objectFit:'cover' }} />}
-              <label style={{ ...btn('rgba(96,165,250,0.1)','#60a5fa','rgba(96,165,250,0.3)'), cursor: busy?'not-allowed':'pointer' }}>
+              <label style={{ ...btn('rgba(96,165,250,0.1)','#2563eb','rgba(96,165,250,0.3)'), cursor: busy?'not-allowed':'pointer' }}>
                 <input type="file" accept="image/*" style={{ display:'none' }} disabled={busy}
                   onChange={e => { const f=e.target.files?.[0]; if (f) onUploadAvatar(user, f); e.target.value='' }} />
                 <ImagePlus size={12} /> 등록
               </label>
               {user.avatar_base64 && (
-                <button onClick={() => onRemoveAvatar(user)} disabled={busy} style={btn('rgba(248,113,113,0.1)','#f87171','rgba(248,113,113,0.3)')}>
+                <button onClick={() => onRemoveAvatar(user)} disabled={busy} style={btn('rgba(248,113,113,0.1)','#dc2626','rgba(248,113,113,0.3)')}>
                   <Trash2 size={12} /> 삭제
                 </button>
               )}
@@ -341,35 +342,35 @@ function UserDetailModal({ user, busy, onClose, onApprove, onUnlock, onClearFail
         <div style={{ padding:'6px 22px' }}>
           <div style={row}><span style={label}>가입일</span><span style={val}>{user.created_at ? new Date(user.created_at).toLocaleString('ko-KR') : '—'}</span></div>
           <div style={row}><span style={label}>마지막 로그인</span><span style={val}>{user.last_login_at ? new Date(user.last_login_at).toLocaleString('ko-KR') : '—'}</span></div>
-          <div style={{ ...row, borderBottom: user.withdrawal_requested_at ? '0.5px solid rgba(255,255,255,0.06)':'none' }}><span style={label}>로그인 실패</span><span style={{ ...val, color: Number(user.login_fail_count)>0?'#f87171':'#e2e8f4' }}>{user.login_fail_count || 0}회</span></div>
+          <div style={{ ...row, borderBottom: user.withdrawal_requested_at ? '0.5px solid rgba(15,23,42,0.08)':'none' }}><span style={label}>로그인 실패</span><span style={{ ...val, color: Number(user.login_fail_count)>0?'#dc2626':'var(--ad-text)' }}>{user.login_fail_count || 0}회</span></div>
           {user.withdrawal_requested_at && (
             <div style={{ ...row, borderBottom:'none' }}>
               <span style={label}>탈퇴 신청</span>
-              <span style={{ ...val, color:'#f87171' }}>{new Date(user.withdrawal_requested_at).toLocaleString('ko-KR')}</span>
+              <span style={{ ...val, color:'#dc2626' }}>{new Date(user.withdrawal_requested_at).toLocaleString('ko-KR')}</span>
             </div>
           )}
         </div>
 
         {/* 액션 버튼 (즉시 실행) */}
-        <div style={{ padding:'12px 22px 22px', display:'flex', flexWrap:'wrap', gap:8, borderTop:'0.5px solid rgba(255,255,255,0.08)' }}>
+        <div style={{ padding:'12px 22px 22px', display:'flex', flexWrap:'wrap', gap:8, borderTop:'0.5px solid rgba(15,23,42,0.10)' }}>
           {!user.is_approved ? (
-            <button onClick={() => onApprove(user, true)} disabled={busy} style={btn('rgba(52,211,153,0.1)','#34d399','rgba(52,211,153,0.3)')}><UserCheck size={13}/> 승인</button>
+            <button onClick={() => onApprove(user, true)} disabled={busy} style={btn('rgba(52,211,153,0.1)','#059669','rgba(52,211,153,0.3)')}><UserCheck size={13}/> 승인</button>
           ) : !user.is_admin && (
-            <button onClick={() => onApprove(user, false)} disabled={busy} style={btn('rgba(248,113,113,0.1)','#f87171','rgba(248,113,113,0.3)')}><UserX size={13}/> 승인 취소</button>
+            <button onClick={() => onApprove(user, false)} disabled={busy} style={btn('rgba(248,113,113,0.1)','#dc2626','rgba(248,113,113,0.3)')}><UserX size={13}/> 승인 취소</button>
           )}
           {user.is_locked && (
-            <button onClick={() => onUnlock(user)} disabled={busy} style={btn('rgba(52,211,153,0.1)','#34d399','rgba(52,211,153,0.3)')}><Unlock size={13}/> 잠금 해제</button>
+            <button onClick={() => onUnlock(user)} disabled={busy} style={btn('rgba(52,211,153,0.1)','#059669','rgba(52,211,153,0.3)')}><Unlock size={13}/> 잠금 해제</button>
           )}
           {Number(user.login_fail_count) > 0 && (
-            <button onClick={() => onClearFail(user)} disabled={busy} style={btn('rgba(251,191,36,0.1)','#fbbf24','rgba(251,191,36,0.3)')}><ShieldAlert size={13}/> 오류횟수 초기화</button>
+            <button onClick={() => onClearFail(user)} disabled={busy} style={btn('rgba(251,191,36,0.1)','#d97706','rgba(251,191,36,0.3)')}><ShieldAlert size={13}/> 오류횟수 초기화</button>
           )}
           {!user.is_admin && (
-            <button onClick={() => onResetPw(user)} disabled={busy} style={btn('rgba(251,191,36,0.1)','#fbbf24','rgba(251,191,36,0.3)')}><KeyRound size={13}/> 비밀번호 초기화</button>
+            <button onClick={() => onResetPw(user)} disabled={busy} style={btn('rgba(251,191,36,0.1)','#d97706','rgba(251,191,36,0.3)')}><KeyRound size={13}/> 비밀번호 초기화</button>
           )}
           {user.withdrawal_requested_at && (
             <>
-              <button onClick={() => onWithdrawalApprove(user)} disabled={busy} style={btn('rgba(248,113,113,0.1)','#f87171','rgba(248,113,113,0.3)')}><UserX size={13}/> 탈퇴 승인</button>
-              <button onClick={() => onWithdrawalReject(user)} disabled={busy} style={btn('rgba(52,211,153,0.1)','#34d399','rgba(52,211,153,0.3)')}><UserCheck size={13}/> 탈퇴 반려</button>
+              <button onClick={() => onWithdrawalApprove(user)} disabled={busy} style={btn('rgba(248,113,113,0.1)','#dc2626','rgba(248,113,113,0.3)')}><UserX size={13}/> 탈퇴 승인</button>
+              <button onClick={() => onWithdrawalReject(user)} disabled={busy} style={btn('rgba(52,211,153,0.1)','#059669','rgba(52,211,153,0.3)')}><UserCheck size={13}/> 탈퇴 반려</button>
             </>
           )}
         </div>
@@ -433,7 +434,7 @@ export default function AdminUsers() {
 
   // ── 관리 액션 (상세 모달에서 호출) ──
   const withdrawalApprove = async (user) => {
-    if (!window.confirm(`${user.username}님의 탈퇴를 승인하시겠습니까?\n이 작업은 되돌릴 수 없습니다.`)) return
+    if (!await appConfirm(`${user.username}님의 탈퇴를 승인하시겠습니까?\n이 작업은 되돌릴 수 없습니다.`)) return
     setBusy(user.id)
     try {
       await adminAPI.withdrawalApprove(user.id)
@@ -469,7 +470,7 @@ export default function AdminUsers() {
     } catch {} finally { setBusy(null) }
   }
   const clearFail = async (user) => {
-    if (!window.confirm(`${user.username}님의 비밀번호 오류횟수(${user.login_fail_count}회)를 초기화하시겠습니까?`)) return
+    if (!await appConfirm(`${user.username}님의 비밀번호 오류횟수(${user.login_fail_count}회)를 초기화하시겠습니까?`)) return
     setBusy(user.id)
     try {
       await adminAPI.clearFail(user.id)
@@ -595,8 +596,8 @@ export default function AdminUsers() {
   }
 
   const totalPages = Math.ceil(total / LIMIT)
-  const SEL = { padding:'7px 10px', background:'#0d1829', border:'0.5px solid rgba(255,255,255,0.1)',
-    borderRadius:8, color:'#e2e8f4', fontSize:12, outline:'none', cursor:'pointer' }
+  const SEL = { padding:'7px 10px', background:'var(--ad-card)', border:'0.5px solid rgba(15,23,42,0.12)',
+    borderRadius:8, color:'var(--ad-text)', fontSize:12, outline:'none', cursor:'pointer' }
 
   return (
     <div style={{ display:'flex', flexDirection:'column', gap:12 }}>
@@ -604,7 +605,7 @@ export default function AdminUsers() {
 
       {toast && (
         <div style={{ position:'fixed', top:20, right:20, zIndex:10002, padding:'10px 18px',
-          background:'#34d399', color:'#064e3b', borderRadius:10, fontSize:13, fontWeight:600,
+          background:'#059669', color:'#064e3b', borderRadius:10, fontSize:13, fontWeight:600,
           boxShadow:'0 4px 16px rgba(0,0,0,0.3)' }}>
           {toast}
         </div>
@@ -613,14 +614,14 @@ export default function AdminUsers() {
       {/* 필터 */}
       <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
         <div style={{ position:'relative', flex:1, minWidth:200 }}>
-          <Search size={13} style={{ position:'absolute', left:10, top:'50%', transform:'translateY(-50%)', color:'#4a5a7a' }} />
+          <Search size={13} style={{ position:'absolute', left:10, top:'50%', transform:'translateY(-50%)', color:'var(--ad-sub)' }} />
           <input value={q} onChange={e => setQ(e.target.value)} placeholder="이름 또는 이메일 검색..."
-            style={{ width:'100%', padding:'8px 28px 8px 32px', background:'#0d1829',
-              border:'0.5px solid rgba(255,255,255,0.1)', borderRadius:8, color:'#e2e8f4', fontSize:12, outline:'none', boxSizing:'border-box' }} />
+            style={{ width:'100%', padding:'8px 28px 8px 32px', background:'var(--ad-card)',
+              border:'0.5px solid rgba(15,23,42,0.12)', borderRadius:8, color:'var(--ad-text)', fontSize:12, outline:'none', boxSizing:'border-box' }} />
           {q && (
             <button onClick={() => setQ('')}
               style={{ position:'absolute', right:8, top:'50%', transform:'translateY(-50%)',
-                background:'none', border:'none', cursor:'pointer', color:'#4a5a7a', padding:2, lineHeight:1, display:'flex', alignItems:'center' }}>
+                background:'none', border:'none', cursor:'pointer', color:'var(--ad-sub)', padding:2, lineHeight:1, display:'flex', alignItems:'center' }}>
               <X size={13} />
             </button>
           )}
@@ -662,21 +663,21 @@ export default function AdminUsers() {
       </div>
 
       {/* 통계 */}
-      <div style={{ display:'flex', alignItems:'center', gap:12, fontSize:12, color:'#4a5a7a' }}>
-        <span>전체 <b style={{ color:'#e2e8f4' }}>{total}</b>명</span>
-        <span style={{ width:'0.5px', height:12, background:'rgba(255,255,255,0.1)' }} />
-        <span>잠금 <b style={{ color:'#f87171' }}>{users.filter(u=>u.is_locked).length}</b>명</span>
-        <span style={{ marginLeft:8 }}>비활성 <b style={{ color:'#fbbf24' }}>{users.filter(u=>u.is_active===false).length}</b>명</span>
-        <span>대기 <b style={{ color:'#fbbf24' }}>{users.filter(u=>!u.is_approved).length}</b>명</span>
-        <span style={{ marginLeft:8 }}>탈퇴신청 <b style={{ color:'#f87171' }}>{users.filter(u=>u.withdrawal_requested_at).length}</b>명</span>
+      <div style={{ display:'flex', alignItems:'center', gap:12, fontSize:12, color:'var(--ad-sub)' }}>
+        <span>전체 <b style={{ color:'var(--ad-text)' }}>{total}</b>명</span>
+        <span style={{ width:'0.5px', height:12, background:'rgba(15,23,42,0.12)' }} />
+        <span>잠금 <b style={{ color:'#dc2626' }}>{users.filter(u=>u.is_locked).length}</b>명</span>
+        <span style={{ marginLeft:8 }}>비활성 <b style={{ color:'#d97706' }}>{users.filter(u=>u.is_active===false).length}</b>명</span>
+        <span>대기 <b style={{ color:'#d97706' }}>{users.filter(u=>!u.is_approved).length}</b>명</span>
+        <span style={{ marginLeft:8 }}>탈퇴신청 <b style={{ color:'#dc2626' }}>{users.filter(u=>u.withdrawal_requested_at).length}</b>명</span>
       </div>
 
       {/* 테이블 — 조회 전용 (행 클릭 → 상세) */}
-      <div style={{ background:'#0d1829', border:'0.5px solid rgba(255,255,255,0.07)', borderRadius:10, overflow:'hidden' }}>
+      <div style={{ background:'var(--ad-card)', border:'0.5px solid rgba(15,23,42,0.10)', borderRadius:10, overflow:'hidden' }}>
         <div style={{ overflowX:'auto' }}>
           <table style={{ width:'100%', borderCollapse:'collapse', minWidth:900 }}>
             <thead>
-              <tr style={{ background:'rgba(255,255,255,0.02)' }}>
+              <tr style={{ background:'rgba(15,23,42,0.03)' }}>
                 {['회원','이메일','회원사','회원구분','가입일','마지막 로그인','외부공개','알림발신자','상태',''].map((h,i) => (
                   <th key={i} style={S.TH}>{h}</th>
                 ))}
@@ -684,15 +685,15 @@ export default function AdminUsers() {
             </thead>
             <tbody>
               {loading ? (
-                <tr><td colSpan={10} style={{ ...S.TD, textAlign:'center', padding:48, color:'#4a5a7a' }}>
+                <tr><td colSpan={10} style={{ ...S.TD, textAlign:'center', padding:48, color:'var(--ad-sub)' }}>
                   <Activity size={18} style={{ animation:'spin 1s linear infinite', display:'inline-block' }} />
                 </td></tr>
               ) : users.length === 0 ? (
-                <tr><td colSpan={10} style={{ ...S.TD, textAlign:'center', padding:32, color:'#4a5a7a' }}>검색 결과가 없습니다</td></tr>
+                <tr><td colSpan={10} style={{ ...S.TD, textAlign:'center', padding:32, color:'var(--ad-sub)' }}>검색 결과가 없습니다</td></tr>
               ) : users.map(u => (
                 <tr key={u.id} onClick={() => setDetailUser(u)}
                   style={{ cursor:'pointer' }}
-                  onMouseEnter={e => e.currentTarget.style.background='rgba(255,255,255,0.03)'}
+                  onMouseEnter={e => e.currentTarget.style.background='rgba(15,23,42,0.04)'}
                   onMouseLeave={e => e.currentTarget.style.background='transparent'}>
 
                   {/* 회원 */}
@@ -700,16 +701,16 @@ export default function AdminUsers() {
                     <div style={{ display:'flex', alignItems:'center', gap:8 }}>
                       <div style={{ width:30, height:30, borderRadius:'50%', flexShrink:0,
                         background:'rgba(96,165,250,0.2)', display:'flex', alignItems:'center',
-                        justifyContent:'center', fontSize:11, fontWeight:700, color:'#60a5fa' }}>
+                        justifyContent:'center', fontSize:11, fontWeight:700, color:'#2563eb' }}>
                         {u.username?.charAt(0)}
                       </div>
                       <div>
-                        <div style={{ fontSize:12, fontWeight:500, color:'#e2e8f4' }}>
+                        <div style={{ fontSize:12, fontWeight:500, color:'var(--ad-text)' }}>
                           {u.username}
-                          {u.is_admin && <span style={{ marginLeft:6, fontSize:9, padding:'1px 5px', borderRadius:4, background:'rgba(251,191,36,0.15)', color:'#fbbf24' }}>ADMIN</span>}
+                          {u.is_admin && <span style={{ marginLeft:6, fontSize:9, padding:'1px 5px', borderRadius:4, background:'rgba(251,191,36,0.15)', color:'#d97706' }}>ADMIN</span>}
                         </div>
                         {Number(u.login_fail_count) > 0 && (
-                          <div style={{ fontSize:10, color:'#f87171', marginTop:2, display:'flex', alignItems:'center', gap:3 }}>
+                          <div style={{ fontSize:10, color:'#dc2626', marginTop:2, display:'flex', alignItems:'center', gap:3 }}>
                             <ShieldAlert size={9} /> 실패 {u.login_fail_count}회
                           </div>
                         )}
@@ -717,12 +718,12 @@ export default function AdminUsers() {
                     </div>
                   </td>
 
-                  <td style={{ ...S.TD, fontSize:11, color:'#7a8aaa' }}>{u.email}</td>
+                  <td style={{ ...S.TD, fontSize:11, color:'var(--ad-muted)' }}>{u.email}</td>
 
                   {/* 회원사 */}
                   <td style={S.TD}>
                     <span style={{ fontSize:10, fontWeight:600, padding:'2px 7px', borderRadius:5,
-                      background:'rgba(96,165,250,0.1)', color:'#60a5fa' }}>
+                      background:'rgba(96,165,250,0.1)', color:'#2563eb' }}>
                       {u.tenant_name}
                     </span>
                   </td>
@@ -734,39 +735,39 @@ export default function AdminUsers() {
                       const mt = u.member_type ?? u.memberType
                       const cfg = tt===0 || mt===0
                         ? { label:'시스템',    bg:'rgba(148,163,184,0.1)', color:'#94a3b8' }
-                        : tt===1 || mt===1 ? { label:'ERP회원사', bg:'rgba(36,85,164,0.15)',  color:'#60a5fa' }
-                        : tt===2 || mt===2 ? { label:'파트너',    bg:'rgba(167,139,250,0.15)', color:'#a78bfa' }
+                        : tt===1 || mt===1 ? { label:'ERP회원사', bg:'rgba(36,85,164,0.15)',  color:'#2563eb' }
+                        : tt===2 || mt===2 ? { label:'파트너',    bg:'rgba(167,139,250,0.15)', color:'#7c3aed' }
                         : tt===9 || mt===9 ? { label:'1회성',     bg:'rgba(245,158,11,0.15)', color:'#f59e0b' }
-                        : { label:'—', bg:'transparent', color:'#4a5a7a' }
+                        : { label:'—', bg:'transparent', color:'var(--ad-sub)' }
                       return <span style={{ fontSize:9, padding:'2px 7px', borderRadius:5, fontWeight:600, background:cfg.bg, color:cfg.color, whiteSpace:'nowrap' }}>{cfg.label}</span>
                     })()}
                   </td>
 
-                  <td style={{ ...S.TD, fontSize:11, color:'#4a5a7a' }}>
+                  <td style={{ ...S.TD, fontSize:11, color:'var(--ad-sub)' }}>
                     {new Date(u.created_at).toLocaleDateString('ko-KR',{month:'numeric',day:'numeric'})}
                   </td>
-                  <td style={{ ...S.TD, fontSize:11, color:'#4a5a7a' }}>
+                  <td style={{ ...S.TD, fontSize:11, color:'var(--ad-sub)' }}>
                     {u.last_login_at ? new Date(u.last_login_at).toLocaleDateString('ko-KR',{month:'numeric',day:'numeric'}) : '—'}
                   </td>
 
                   {/* 협업 공개 (조회 전용) */}
                   <td style={S.TD}>
                     {u.is_external_visible === true
-                      ? <span style={{ display:'inline-flex', alignItems:'center', gap:4, fontSize:10, color:'#34d399' }}><Eye size={11}/> 공개</span>
-                      : <span style={{ display:'inline-flex', alignItems:'center', gap:4, fontSize:10, color:'#4a5a7a' }}><EyeOff size={11}/> 비공개</span>}
+                      ? <span style={{ display:'inline-flex', alignItems:'center', gap:4, fontSize:10, color:'#059669' }}><Eye size={11}/> 공개</span>
+                      : <span style={{ display:'inline-flex', alignItems:'center', gap:4, fontSize:10, color:'var(--ad-sub)' }}><EyeOff size={11}/> 비공개</span>}
                   </td>
 
                   {/* 알림 발신자 (조회 전용) */}
                   <td style={S.TD}>
                     {u.is_notify_sender === true
-                      ? <span style={{ display:'inline-flex', alignItems:'center', gap:4, fontSize:9, fontWeight:600, padding:'2px 7px', borderRadius:5, background:'rgba(96,165,250,0.12)', color:'#60a5fa' }}><Bell size={10}/> 발신자</span>
-                      : <span style={{ fontSize:10, color:'#4a5a7a' }}>—</span>}
+                      ? <span style={{ display:'inline-flex', alignItems:'center', gap:4, fontSize:9, fontWeight:600, padding:'2px 7px', borderRadius:5, background:'rgba(96,165,250,0.12)', color:'#2563eb' }}><Bell size={10}/> 발신자</span>
+                      : <span style={{ fontSize:10, color:'var(--ad-sub)' }}>—</span>}
                   </td>
 
                   <td style={S.TD}><StatusBadge user={u} /></td>
 
                   {/* 상세 진입 표시 */}
-                  <td style={{ ...S.TD, textAlign:'right', color:'#4a5a7a' }}><ChevRight size={14} /></td>
+                  <td style={{ ...S.TD, textAlign:'right', color:'var(--ad-sub)' }}><ChevRight size={14} /></td>
                 </tr>
               ))}
             </tbody>
@@ -779,15 +780,15 @@ export default function AdminUsers() {
         <div style={{ display:'flex', alignItems:'center', justifyContent:'center', gap:8 }}>
           <button onClick={() => load(page-1)} disabled={page<=1}
             style={{ width:30, height:30, display:'flex', alignItems:'center', justifyContent:'center',
-              border:'0.5px solid rgba(255,255,255,0.1)', borderRadius:8, background:'#0d1829', color:'#7a8aaa', cursor:'pointer', opacity:page<=1?0.3:1 }}>
+              border:'0.5px solid rgba(15,23,42,0.12)', borderRadius:8, background:'var(--ad-card)', color:'var(--ad-muted)', cursor:'pointer', opacity:page<=1?0.3:1 }}>
             <ChevronLeft size={13} />
           </button>
-          <span style={{ fontSize:12, color:'#7a8aaa' }}>
-            <span style={{ color:'#e2e8f4', fontWeight:600 }}>{page}</span> / {totalPages}
+          <span style={{ fontSize:12, color:'var(--ad-muted)' }}>
+            <span style={{ color:'var(--ad-text)', fontWeight:600 }}>{page}</span> / {totalPages}
           </span>
           <button onClick={() => load(page+1)} disabled={page>=totalPages}
             style={{ width:30, height:30, display:'flex', alignItems:'center', justifyContent:'center',
-              border:'0.5px solid rgba(255,255,255,0.1)', borderRadius:8, background:'#0d1829', color:'#7a8aaa', cursor:'pointer', opacity:page>=totalPages?0.3:1 }}>
+              border:'0.5px solid rgba(15,23,42,0.12)', borderRadius:8, background:'var(--ad-card)', color:'var(--ad-muted)', cursor:'pointer', opacity:page>=totalPages?0.3:1 }}>
             <ChevronRight size={13} />
           </button>
         </div>

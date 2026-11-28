@@ -54,6 +54,7 @@ import InviteBox from './InviteBox'   // [NEW] 초대 보낸함/받은함
 import { isGuest as isGuestUser, isPartner as isPartnerHelper } from '../../utils/user'
 import Avatar, { avatarBaseColor } from '../ui/Avatar'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
+import { appConfirm } from '../ui/AppDialog'   // 브라우저 기본 confirm 대신 앱 팝업
 
 /* ── 날짜 포맷 ── */
 // [FIX 시간포맷] 쪽지 시간: 항상 yyyy.MM.dd HH:mm 전체 형식 (오늘/올해 단축 없음)
@@ -614,7 +615,7 @@ function NoteList({ box, refresh, checkedIds, onCheck, onCheckAll, onCountChange
       window.alert('이미 상대방이 읽은 쪽지는 발송취소가 불가능합니다.')
       return
     }
-    if (!window.confirm('발송을 취소하시겠습니까?\n미읽음 수신자의 받은함에서 즉시 삭제됩니다.')) return
+    if (!await appConfirm('발송을 취소하시겠습니까?\n미읽음 수신자의 받은함에서 즉시 삭제됩니다.')) return
     try {
       await http.delete(`/notes/${n.id}`)
       setNotes(p => p.filter(x => x.id !== n.id))
@@ -747,7 +748,7 @@ function DetailPopup({ note, box, onClose, onReply, onForward, onMarkRead, onSta
   async function deleteNote() {
     const ok = onRequestConfirm
       ? await onRequestConfirm('이 쪽지를 삭제하시겠습니까?')
-      : window.confirm('이 쪽지를 삭제하시겠습니까?')
+      : await appConfirm('이 쪽지를 삭제하시겠습니까?')
     if (!ok) return
     try { await http.delete(`/notes/${note.id}`); onClose(true) } catch { }
   }

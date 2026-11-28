@@ -3656,7 +3656,8 @@ app.post('/api/rooms/self', auth, async (req, res) => {
       `SELECT r.*, ARRAY(SELECT rm.user_id FROM room_members rm WHERE rm.room_id=r.id) AS members
        FROM rooms r WHERE r.id=$1`, [roomId]
     )
-    res.json({ ...full[0], isSelf: true })
+    const selfName = `${cleanDisplayName(req.user.displayName, req.user.username)} (나)`
+    res.json({ ...full[0], name: selfName, isSelf: true })
   } catch (e) { log.error('[rooms/self]', e); res.status(500).json({ error: '서버 오류' }) }
 })
 
@@ -3675,7 +3676,7 @@ app.get('/api/rooms', auth, async (req, res) => {
                 WHERE rmb.room_id=r.id AND ub.is_notify_sender=TRUE
               ) AS is_bot_room,   -- [2026-07-02] is_notify_sender 플래그 멤버 있으면 봇방 → 카드 렌더
               CASE
-                WHEN r.is_self THEN r.name
+                WHEN r.is_self THEN COALESCE((SELECT u0.username FROM users u0 WHERE u0.id=$1), '') || ' (나)'   -- 주소록과 동일 표기(앱 호환)
                 WHEN r.type='direct' THEN COALESCE(
                   (SELECT u.username FROM room_members rm_p
                    JOIN users u ON u.id=rm_p.user_id
@@ -7666,6 +7667,61 @@ app.get('/api/admin/disk-stats', adminAuth, async (req, res) => {
   } catch (e) {
     log.warn('[disk-stats]', e.message)
     res.status(500).json({ error: 'postgres 통계 조회 실패', detail: e.message })
+  }
+})
+
+// ── 관리자: 개발환경 — Docker 서비스 연동 링크 ──────────────────────
+// GET /api/admin/dev/services
+//   · pgAdmin 등은 접속한 호스트명 + 공개 포트로 URL 구성(env 로 덮어쓰기 가능: DEV_PGADMIN_URL)
+//   · 추가 링크는 DEV_SERVICE_LINKS='[{"name":"..","desc":"..","url":"https://.."}]' 로 확장 (http/https 만 허용)
+//   · 계정/비밀번호는 응답에 절대 포함하지 않는다(.env 에서 관리)
+app.get('/api/admin/dev/services', adminAuth, (req, res) => {
+  const host = req.hostname || 'localhost'
+  const list = [
+    { id: 'pgadmin', name: 'pgAdmin', desc: 'PostgreSQL 관리 콘솔 (talk-pgadmin)',
+      url: process.env.DEV_PGADMIN_URL || `http://${host}:${process.env.PGADMIN_PORT || 56050}` },
+    { id: 'health', name: 'API 상태', desc: '서버 헬스체크 (/health)', url: '/health' },
+  ]
+  try {
+    const extra = JSON.parse(process.env.DEV_SERVICE_LINKS || '[]')
+    if (Array.isArray(extra)) {
+      extra.forEach((x, i) => {
+        if (x && typeof x.url === 'string' && /^(https?:\/\/|\/)/.test(x.url)) {
+          list.push({ id: `custom-${i}`, name: String(x.name || x.url).slice(0, 60),
+                      desc: String(x.desc || '').slice(0, 120), url: x.url })
+        }
+      })
+    }
+  } catch (e) { log.warn('[dev/services] DEV_SERVICE_LINKS 파싱 실패', e.message) }
+  res.json({ services: list })
+})
+
+// ── 관리자: 개발환경 — 테이블 구조 ────────────────────────────────
+// GET /api/admin/dev/tables  (public 스키마: 테이블별 컬럼 + 추정 행 수)
+app.get('/api/admin/dev/tables', adminAuth, async (req, res) => {
+  try {
+    const [cols, est] = await Promise.all([
+      query(`SELECT c.table_name, c.column_name, c.data_type, c.is_nullable, c.column_default
+               FROM information_schema.columns c
+               JOIN information_schema.tables t
+                 ON t.table_schema = c.table_schema AND t.table_name = c.table_name AND t.table_type = 'BASE TABLE'
+              WHERE c.table_schema = 'public'
+              ORDER BY c.table_name, c.ordinal_position`),
+      query(`SELECT relname, reltuples::bigint AS est FROM pg_class
+              WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace`),
+    ])
+    const rowsBy = Object.fromEntries(est.rows.map(r => [r.relname, Number(r.est)]))
+    const map = new Map()
+    for (const c of cols.rows) {
+      if (!map.has(c.table_name)) map.set(c.table_name, { name: c.table_name, rows: Math.max(0, rowsBy[c.table_name] ?? 0), columns: [] })
+      map.get(c.table_name).columns.push({
+        name: c.column_name, type: c.data_type, nullable: c.is_nullable === 'YES', default: c.column_default,
+      })
+    }
+    res.json({ tables: [...map.values()] })
+  } catch (e) {
+    log.warn('[dev/tables]', e.message)
+    res.status(500).json({ error: '테이블 구조 조회 실패', detail: e.message })
   }
 })
 

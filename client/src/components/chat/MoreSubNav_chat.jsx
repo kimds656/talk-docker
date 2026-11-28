@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import SvgIcon from '../ui/SvgIcon'
 import useStore from '../../store/useStore'
+import { appConfirm } from '../ui/AppDialog'   // 브라우저 기본 confirm 대신 앱 팝업
 
 // ── 메뉴 행 ── (icon: lucide 컴포넌트 또는 svgName 문자열)
 function MenuRow({ icon, iconBg, iconColor, label, sub, badge, badgeColor, onClick, danger, last }) {
@@ -285,7 +286,7 @@ export default function MoreSubNav({
             label="로그아웃"
             danger
             onClick={() => {
-              if (confirm('로그아웃하시겠습니까?')) onLogout?.()
+              appConfirm({ message: '로그아웃하시겠습니까?', confirmLabel: '로그아웃', danger: true }).then(ok => { if (ok) onLogout?.() })
             }}
             last
           />

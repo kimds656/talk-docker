@@ -37,6 +37,7 @@ import {
   fetchFolders,
   colorMeta, FOLDER_COLORS,
 } from '../../utils/memoFolders'
+import { appConfirm } from '../ui/AppDialog'   // 브라우저 기본 confirm 대신 앱 팝업
 
 // [FIX 시간포맷] 방금/분전/시간전 사용 안함 → 항상 yyyy.MM.dd HH:mm 전체 표시
 function fmtSmart(dt) {
@@ -726,7 +727,7 @@ export default function MemoModal({ onClose, initialMemoId=null, initialFolderTa
                 }
               }}
               onDelete={async (memo) => {
-                if (!window.confirm('이 메모를 삭제하시겠습니까?')) return
+                if (!await appConfirm('이 메모를 삭제하시겠습니까?')) return
                 try {
                   await http.delete(`/memos/${memo.id}`)
                   setMemos(p => p.filter(x => x.id!==memo.id))

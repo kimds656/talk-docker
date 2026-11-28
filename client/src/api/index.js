@@ -52,7 +52,7 @@ http.interceptors.response.use(
       } catch (_) {}
       // [FIX] Capacitor 앱은 file:// 또는 https://localhost 에서 실행되므로
       //   상대경로 '/talk/login' 점프가 동작 안 함 → 절대 URL 사용
-      const loginPath = isAdmin ? '/talk/admin/login' : '/talk/login'
+      const loginPath = isAdmin ? '/talk/sysadmin/login' : '/talk/login'
       window.location.href = isCapacitorApp
         ? `${TALK_SERVER}${loginPath}`
         : loginPath

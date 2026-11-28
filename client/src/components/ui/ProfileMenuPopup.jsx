@@ -191,8 +191,8 @@ export default function ProfileMenuPopup({
           sub="톡 담당자"
           onClick={() => {
             onClose?.()
-            if (isCapacitor) navigate('/tenant-admin')
-            else window.open('/talk/tenant-admin', '_blank', 'noopener')
+            if (isCapacitor) navigate('/admin')
+            else window.open('/talk/admin', '_blank', 'noopener')
           }}
         />
       )}

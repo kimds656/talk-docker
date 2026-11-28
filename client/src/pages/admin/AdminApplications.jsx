@@ -22,6 +22,7 @@ import {
   Clock, CheckCircle, RefreshCw,
   Shield, User, UserPlus,
 } from 'lucide-react'
+import { appConfirm } from '../../components/ui/AppDialog'   // 브라우저 기본 confirm 대신 앱 팝업
 
 /* ── 날짜 포맷 ─────────────────────────────────────────── */
 function fmtDate(iso) {
@@ -56,11 +57,11 @@ function StatCards({ items }) {
       {items.map(s => (
         <div key={s.label} style={{
           borderRadius:10, padding:'12px 14px',
-          background: s.bg || 'rgba(255,255,255,0.03)',
-          border:'1px solid rgba(255,255,255,0.06)',
+          background: s.bg || 'rgba(15,23,42,0.04)',
+          border:'1px solid rgba(15,23,42,0.08)',
         }}>
-          <div style={{ fontSize:10, color:'#4a5a7a', marginBottom:4 }}>{s.label}</div>
-          <div style={{ fontSize:22, fontWeight:700, color: s.value > 0 ? s.color : '#2a3a5a' }}>
+          <div style={{ fontSize:10, color:'var(--ad-sub)', marginBottom:4 }}>{s.label}</div>
+          <div style={{ fontSize:22, fontWeight:700, color: s.value > 0 ? s.color : '#d1d5db' }}>
             {s.value}
           </div>
         </div>
@@ -74,7 +75,7 @@ function EmptyMsg({ icon, msg }) {
   return (
     <div style={{ textAlign:'center', padding:'36px 0' }}>
       {icon && <div style={{ marginBottom:10, display:'flex', justifyContent:'center' }}>{icon}</div>}
-      <div style={{ fontSize:13, color:'#4a5a7a' }}>{msg}</div>
+      <div style={{ fontSize:13, color:'var(--ad-sub)' }}>{msg}</div>
     </div>
   )
 }
@@ -93,14 +94,14 @@ function PanelShell({ icon: Icon, iconColor, iconBg, title, desc, loading, onRef
             <Icon size={15} style={{ color:iconColor }} />
           </div>
           <div>
-            <div style={{ fontSize:14, fontWeight:700, color:'#e2e8f4' }}>{title}</div>
-            <div style={{ fontSize:11, color:'#4a5a7a' }}>{desc}</div>
+            <div style={{ fontSize:14, fontWeight:700, color:'var(--ad-text)' }}>{title}</div>
+            <div style={{ fontSize:11, color:'var(--ad-sub)' }}>{desc}</div>
           </div>
         </div>
         <button onClick={onRefresh} disabled={loading}
           style={{
             height:30, padding:'0 10px', borderRadius:7,
-            border:'1px solid rgba(255,255,255,0.08)', background:'transparent',
+            border:'1px solid rgba(15,23,42,0.10)', background:'transparent',
             color:'#5a6a8a', fontSize:11, fontWeight:600, cursor:'pointer',
             display:'flex', alignItems:'center', gap:4,
           }}>
@@ -120,7 +121,7 @@ function UserRow({ user, busyId, onApprove, onReject, badgeLabel, badgeColor, ba
     <div style={{
       display:'flex', alignItems:'center', gap:12, padding:'12px 16px',
       borderRadius:10, marginBottom:6,
-      background:'rgba(255,255,255,0.03)', border:'1px solid rgba(255,255,255,0.07)',
+      background:'rgba(15,23,42,0.04)', border:'1px solid rgba(15,23,42,0.10)',
     }}>
       {/* 아바타 */}
       <div style={{
@@ -135,7 +136,7 @@ function UserRow({ user, busyId, onApprove, onReject, badgeLabel, badgeColor, ba
       {/* 정보 */}
       <div style={{ flex:1, minWidth:0 }}>
         <div style={{ display:'flex', alignItems:'center', gap:6, marginBottom:3 }}>
-          <span style={{ fontSize:13, fontWeight:700, color:'#e2e8f4' }}>{user.username}</span>
+          <span style={{ fontSize:13, fontWeight:700, color:'var(--ad-text)' }}>{user.username}</span>
           <span style={{
             fontSize:9, fontWeight:700, padding:'2px 7px', borderRadius:6,
             background: badgeBg, color: badgeColor,
@@ -148,7 +149,7 @@ function UserRow({ user, busyId, onApprove, onReject, badgeLabel, badgeColor, ba
           <span style={{ display:'flex', alignItems:'center', gap:3 }}>
             <Building2 size={10}/>{user.tenant_name}
           </span>
-          <span style={{ fontSize:10, color:'#3a4a6a' }}>{fmtDate(user.created_at)}</span>
+          <span style={{ fontSize:10, color:'var(--ad-sub)' }}>{fmtDate(user.created_at)}</span>
         </div>
       </div>
 
@@ -160,8 +161,8 @@ function UserRow({ user, busyId, onApprove, onReject, badgeLabel, badgeColor, ba
           style={{
             display:'flex', alignItems:'center', gap:4,
             height:30, padding:'0 12px', borderRadius:7, border:'none', cursor:'pointer',
-            background: isBusy ? 'rgba(255,255,255,0.05)' : 'rgba(16,185,129,0.15)',
-            color: isBusy ? '#4a5a7a' : '#059669',
+            background: isBusy ? 'rgba(15,23,42,0.06)' : 'rgba(16,185,129,0.15)',
+            color: isBusy ? 'var(--ad-sub)' : '#059669',
             fontSize:11, fontWeight:700, opacity: isBusy ? 0.6 : 1,
           }}>
           <Check size={11}/>
@@ -205,7 +206,7 @@ function NormalTenantPanel({ onBadgeChange }) {
   useEffect(() => { load() }, [load])
 
   const approve = async (id, name) => {
-    if (!window.confirm(`"${name}"님의 가입을 승인하시겠습니까?\n승인 후 로그인이 가능하며 안내 이메일이 발송됩니다.`)) return
+    if (!await appConfirm(`"${name}"님의 가입을 승인하시겠습니까?\n승인 후 로그인이 가능하며 안내 이메일이 발송됩니다.`)) return
     setBusyId(id)
     try { await adminAPI.approve(id, true);  await load() }
     catch (e) { alert(e.message) }
@@ -213,7 +214,7 @@ function NormalTenantPanel({ onBadgeChange }) {
   }
 
   const reject = async (id, name) => {
-    if (!window.confirm(`"${name}"님의 가입 신청을 반려하시겠습니까?\n계정이 비활성 상태로 유지됩니다.`)) return
+    if (!await appConfirm(`"${name}"님의 가입 신청을 반려하시겠습니까?\n계정이 비활성 상태로 유지됩니다.`)) return
     setBusyId(id)
     try { await adminAPI.approve(id, false); await load() }
     catch (e) { alert(e.message) }
@@ -222,7 +223,7 @@ function NormalTenantPanel({ onBadgeChange }) {
 
   return (
     <PanelShell
-      icon={Building2} iconColor="#a78bfa" iconBg="rgba(124,58,237,0.15)"
+      icon={Building2} iconColor="#7c3aed" iconBg="rgba(124,58,237,0.15)"
       title="일반회원사 가입 승인"
       desc="신규 테넌트를 생성하며 가입한 일반회원사 계정 승인·반려"
       loading={loading} onRefresh={load}
@@ -231,7 +232,7 @@ function NormalTenantPanel({ onBadgeChange }) {
         { label:'승인 대기', value:data.length, color:'#d97706', bg:'rgba(251,191,36,0.08)' },
         { label:'전체 신청', value:data.length, color:'#5a6a8a' },
       ]} />
-      <InfoBanner icon={Shield} color="#a78bfa" bg="rgba(124,58,237,0.07)" border="rgba(124,58,237,0.25)">
+      <InfoBanner icon={Shield} color="#7c3aed" bg="rgba(124,58,237,0.07)" border="rgba(124,58,237,0.25)">
         승인 시 해당 계정으로 <strong>로그인이 가능</strong>해지며, 승인 안내 이메일이 발송됩니다.
       </InfoBanner>
       {loading
@@ -241,7 +242,7 @@ function NormalTenantPanel({ onBadgeChange }) {
           : data.map(u => (
             <UserRow key={u.id} user={u} busyId={busyId}
               onApprove={approve} onReject={reject}
-              badgeLabel="일반회원사" badgeColor="#a78bfa" badgeBg="rgba(124,58,237,0.18)" />
+              badgeLabel="일반회원사" badgeColor="#7c3aed" badgeBg="rgba(124,58,237,0.18)" />
           ))
       }
     </PanelShell>
@@ -269,7 +270,7 @@ function OrgAddPanel({ onBadgeChange }) {
   useEffect(() => { load() }, [load])
 
   const approve = async (id, name) => {
-    if (!window.confirm(`${name}님의 추가 신청을 승인하시겠습니까?\n계정이 생성되고 승인 이메일이 발송됩니다.`)) return
+    if (!await appConfirm(`${name}님의 추가 신청을 승인하시겠습니까?\n계정이 생성되고 승인 이메일이 발송됩니다.`)) return
     try { await adminAPI.approveOrgReq(id); await load() }
     catch (e) { alert(e.message) }
   }
@@ -279,7 +280,7 @@ function OrgAddPanel({ onBadgeChange }) {
 
   return (
     <PanelShell
-      icon={UserPlus} iconColor="#60a5fa" iconBg="rgba(96,165,250,0.15)"
+      icon={UserPlus} iconColor="#2563eb" iconBg="rgba(96,165,250,0.15)"
       title="일반회원사 추가 인원 승인"
       desc="기존 일반회원사 조직원의 추가 인원 신청 처리"
       loading={loading} onRefresh={load}
@@ -288,7 +289,7 @@ function OrgAddPanel({ onBadgeChange }) {
         { label:'대기 중',   value:pending.length,  color:'#d97706', bg:'rgba(251,191,36,0.08)' },
         { label:'승인 완료', value:approved.length, color:'#059669', bg:'rgba(16,185,129,0.08)' },
       ]} />
-      <InfoBanner icon={Shield} color="#60a5fa" bg="rgba(96,165,250,0.07)" border="rgba(96,165,250,0.25)">
+      <InfoBanner icon={Shield} color="#2563eb" bg="rgba(96,165,250,0.07)" border="rgba(96,165,250,0.25)">
         승인 시 해당 조직의 구성원으로 계정이 생성되며 안내 이메일이 발송됩니다.
       </InfoBanner>
 
@@ -298,16 +299,16 @@ function OrgAddPanel({ onBadgeChange }) {
         <EmptyMsg icon={<CheckCircle size={32} style={{ color:'#059669' }} />} msg="추가 신청 내역이 없습니다" />
       ) : (
         <div style={{
-          background:'rgba(255,255,255,0.02)',
-          border:'1px solid rgba(255,255,255,0.06)', borderRadius:12, overflow:'hidden',
+          background:'rgba(15,23,42,0.03)',
+          border:'1px solid rgba(15,23,42,0.08)', borderRadius:12, overflow:'hidden',
         }}>
           <table style={{ width:'100%', borderCollapse:'collapse' }}>
             <thead>
-              <tr style={{ background:'rgba(255,255,255,0.03)', borderBottom:'1px solid rgba(255,255,255,0.06)' }}>
+              <tr style={{ background:'rgba(15,23,42,0.04)', borderBottom:'1px solid rgba(15,23,42,0.08)' }}>
                 {['신청자 (조직)', '추가 대상', '이메일', '상태', '신청일', '처리'].map(h => (
                   <th key={h} style={{
                     padding:'10px 14px', textAlign:'left',
-                    fontSize:10, fontWeight:600, color:'#4a5a7a',
+                    fontSize:10, fontWeight:600, color:'var(--ad-sub)',
                     textTransform:'uppercase', letterSpacing:'0.05em',
                   }}>{h}</th>
                 ))}
@@ -315,15 +316,15 @@ function OrgAddPanel({ onBadgeChange }) {
             </thead>
             <tbody>
               {data.map(r => (
-                <tr key={r.id} style={{ borderBottom:'1px solid rgba(255,255,255,0.04)' }}
-                  onMouseEnter={e => e.currentTarget.style.background='rgba(255,255,255,0.02)'}
+                <tr key={r.id} style={{ borderBottom:'1px solid rgba(15,23,42,0.05)' }}
+                  onMouseEnter={e => e.currentTarget.style.background='rgba(15,23,42,0.03)'}
                   onMouseLeave={e => e.currentTarget.style.background='transparent'}>
                   <td style={{ padding:'11px 14px', verticalAlign:'middle' }}>
-                    <div style={{ fontSize:12, fontWeight:600, color:'#e2e8f4' }}>{r.requester_name}</div>
-                    <div style={{ fontSize:10, color:'#4a5a7a' }}>{r.tenant_name}</div>
+                    <div style={{ fontSize:12, fontWeight:600, color:'var(--ad-text)' }}>{r.requester_name}</div>
+                    <div style={{ fontSize:10, color:'var(--ad-sub)' }}>{r.tenant_name}</div>
                   </td>
-                  <td style={{ padding:'11px 14px', verticalAlign:'middle', fontSize:13, color:'#c8d4e8', fontWeight:500 }}>{r.username}</td>
-                  <td style={{ padding:'11px 14px', verticalAlign:'middle', fontSize:12, color:'#4a5a7a', fontFamily:'monospace' }}>{r.email}</td>
+                  <td style={{ padding:'11px 14px', verticalAlign:'middle', fontSize:13, color:'var(--ad-text2)', fontWeight:500 }}>{r.username}</td>
+                  <td style={{ padding:'11px 14px', verticalAlign:'middle', fontSize:12, color:'var(--ad-sub)', fontFamily:'monospace' }}>{r.email}</td>
                   <td style={{ padding:'11px 14px', verticalAlign:'middle' }}>
                     <span style={{
                       display:'inline-flex', alignItems:'center', gap:3,
@@ -335,7 +336,7 @@ function OrgAddPanel({ onBadgeChange }) {
                       {r.status==='pending' ? '대기' : '승인 완료'}
                     </span>
                   </td>
-                  <td style={{ padding:'11px 14px', verticalAlign:'middle', fontSize:11, color:'#4a5a7a' }}>
+                  <td style={{ padding:'11px 14px', verticalAlign:'middle', fontSize:11, color:'var(--ad-sub)' }}>
                     {fmtDate(r.created_at)}
                   </td>
                   <td style={{ padding:'11px 14px', verticalAlign:'middle' }}>
@@ -344,7 +345,7 @@ function OrgAddPanel({ onBadgeChange }) {
                         style={{
                           height:28, padding:'0 12px', borderRadius:6,
                           border:'1px solid #059669', background:'rgba(16,185,129,0.10)',
-                          color:'#34d399', fontSize:11, fontWeight:700, cursor:'pointer',
+                          color:'#059669', fontSize:11, fontWeight:700, cursor:'pointer',
                           display:'flex', alignItems:'center', gap:4,
                         }}>
                         <Check size={11}/>승인
@@ -383,7 +384,7 @@ function GeneralMemberPanel({ onBadgeChange }) {
   useEffect(() => { load() }, [load])
 
   const approve = async (id, name) => {
-    if (!window.confirm(`"${name}"님의 일반회원 가입을 승인하시겠습니까?\n승인 후 로그인이 가능하며 안내 이메일이 발송됩니다.`)) return
+    if (!await appConfirm(`"${name}"님의 일반회원 가입을 승인하시겠습니까?\n승인 후 로그인이 가능하며 안내 이메일이 발송됩니다.`)) return
     setBusyId(id)
     try { await adminAPI.approve(id, true);  await load() }
     catch (e) { alert(e.message) }
@@ -391,7 +392,7 @@ function GeneralMemberPanel({ onBadgeChange }) {
   }
 
   const reject = async (id, name) => {
-    if (!window.confirm(`"${name}"님의 가입 신청을 반려하시겠습니까?`)) return
+    if (!await appConfirm(`"${name}"님의 가입 신청을 반려하시겠습니까?`)) return
     setBusyId(id)
     try { await adminAPI.approve(id, false); await load() }
     catch (e) { alert(e.message) }
@@ -400,7 +401,7 @@ function GeneralMemberPanel({ onBadgeChange }) {
 
   return (
     <PanelShell
-      icon={User} iconColor="#34d399" iconBg="rgba(52,211,153,0.15)"
+      icon={User} iconColor="#059669" iconBg="rgba(52,211,153,0.15)"
       title="일반회원 가입 승인"
       desc="GENERAL 테넌트에 가입한 일반회원 계정 승인·반려"
       loading={loading} onRefresh={load}
@@ -409,7 +410,7 @@ function GeneralMemberPanel({ onBadgeChange }) {
         { label:'승인 대기', value:data.length, color:'#d97706', bg:'rgba(251,191,36,0.08)' },
         { label:'전체 신청', value:data.length, color:'#5a6a8a' },
       ]} />
-      <InfoBanner icon={Shield} color="#34d399" bg="rgba(52,211,153,0.07)" border="rgba(52,211,153,0.25)">
+      <InfoBanner icon={Shield} color="#059669" bg="rgba(52,211,153,0.07)" border="rgba(52,211,153,0.25)">
         일반회원 승인 시 <strong>로그인이 가능</strong>해지며, 회원사 직원의 초대를 통해 채팅에 참여할 수 있습니다.
       </InfoBanner>
       {loading
@@ -419,7 +420,7 @@ function GeneralMemberPanel({ onBadgeChange }) {
           : data.map(u => (
             <UserRow key={u.id} user={u} busyId={busyId}
               onApprove={approve} onReject={reject}
-              badgeLabel="일반회원" badgeColor="#34d399" badgeBg="rgba(52,211,153,0.18)" />
+              badgeLabel="일반회원" badgeColor="#059669" badgeBg="rgba(52,211,153,0.18)" />
           ))
       }
     </PanelShell>
@@ -438,9 +439,9 @@ export default function AdminApplications() {
   }, [])
 
   const TABS = [
-    { key:'normal',  label:'일반회원사',           icon:Building2, color:'#a78bfa' },
-    { key:'org',     label:'일반회원사(추가인원)',  icon:UserPlus,  color:'#60a5fa' },
-    { key:'general', label:'일반회원',              icon:User,      color:'#34d399' },
+    { key:'normal',  label:'일반회원사',           icon:Building2, color:'#7c3aed' },
+    { key:'org',     label:'일반회원사(추가인원)',  icon:UserPlus,  color:'#2563eb' },
+    { key:'general', label:'일반회원',              icon:User,      color:'#059669' },
   ]
 
   return (
@@ -453,18 +454,18 @@ export default function AdminApplications() {
           background:'rgba(124,58,237,0.15)', border:'1px solid rgba(124,58,237,0.25)',
           display:'flex', alignItems:'center', justifyContent:'center',
         }}>
-          <ClipboardList size={17} style={{ color:'#a78bfa' }} />
+          <ClipboardList size={17} style={{ color:'#7c3aed' }} />
         </div>
         <div>
-          <h2 style={{ fontSize:16, fontWeight:700, color:'#e2e8f4', margin:0 }}>가입 신청 관리</h2>
-          <p style={{ fontSize:11, color:'#4a5a7a', margin:0 }}>회원 유형별 가입 신청 승인·반려 처리</p>
+          <h2 style={{ fontSize:16, fontWeight:700, color:'var(--ad-text)', margin:0 }}>가입 신청 관리</h2>
+          <p style={{ fontSize:11, color:'var(--ad-sub)', margin:0 }}>회원 유형별 가입 신청 승인·반려 처리</p>
         </div>
       </div>
 
       {/* 탭 네비게이션 */}
       <div style={{
         display:'flex', gap:0, marginBottom:24,
-        borderBottom:'2px solid rgba(255,255,255,0.06)',
+        borderBottom:'2px solid rgba(15,23,42,0.08)',
       }}>
         {TABS.map(t => {
           const isActive = activeTab === t.key
@@ -475,7 +476,7 @@ export default function AdminApplications() {
                 display:'flex', alignItems:'center', gap:7,
                 padding:'10px 20px', border:'none', background:'transparent', cursor:'pointer',
                 fontSize:13, fontWeight:600, whiteSpace:'nowrap',
-                color: isActive ? t.color : '#4a5a7a',
+                color: isActive ? t.color : 'var(--ad-sub)',
                 borderBottom: isActive ? `2px solid ${t.color}` : '2px solid transparent',
                 marginBottom:-2, transition:'color .15s',
               }}>
@@ -484,7 +485,7 @@ export default function AdminApplications() {
               {badge > 0 && (
                 <span style={{
                   fontSize:10, fontWeight:700, padding:'1px 7px', borderRadius:10, lineHeight:'16px',
-                  background: isActive ? t.color : 'rgba(255,255,255,0.12)',
+                  background: isActive ? t.color : 'rgba(15,23,42,0.14)',
                   color: isActive ? '#fff' : '#c8d0e0',
                 }}>{badge}</span>
               )}

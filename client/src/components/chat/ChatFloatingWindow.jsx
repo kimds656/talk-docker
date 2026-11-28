@@ -1500,7 +1500,7 @@ function MoreDropdown({ isGroup, isOwner, autoConverted, onLeave, onRoomSettings
         '방 설정', onRoomSettings
       )}
       {/* 1:1 채팅방에서만 차단/차단해제 표시 */}
-      {!isGroup && onBlockUser && (
+      {!isGroup && !isSelf && onBlockUser && (
         isBlocked ? (
           row(
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#2563eb" strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="10"/><path d="M9 12l2 2 4-4"/></svg>,
@@ -1513,7 +1513,7 @@ function MoreDropdown({ isGroup, isOwner, autoConverted, onLeave, onRoomSettings
           )
         )
       )}
-      {row(
+      {!isSelf && row(   /* 나와의 채팅은 나갈 수 없음 */
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="3" y1="12" x2="15" y2="12"/></svg>,
         '채팅방 나가기', onLeave, '#e05252'
       )}
@@ -3116,7 +3116,9 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
     return `${String(m).padStart(2,'0')}:${String(ss).padStart(2,'0')}`
   }
   // [FIX 2026-07-14] 그룹명도 liveRoom 우선 — prop 의 이전 방 이름이 헤더에 남던 문제.
-  const roomName = isGroup
+  const roomName = _isSelfRoom
+    ? `${getDisplayName(user) || user?.username || ''} (나)`   // 나와의 채팅 — 주소록과 동일 표기
+    : isGroup
     ? (liveRoom?.name || room?.name || '그룹 채팅')
     : getDisplayName(otherUser) || liveRoom?.name || room?.name || '대화'
     // [FIX] liveRoom.name 우선 — 서버가 파트너 이름(상대 username)을 name 필드로 반환
@@ -7120,7 +7122,7 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
 
                 {/* 채팅방 나가기 — [FIX 2026-06-05] closePanel() 제거: 나가기 확인 팝업이 떠도 패널 유지 */}
                 {/* [NEW 2026-09-16] 시스템 계정과의 1:1 은 나갈 수 없다 */}
-                {isSystemPeer ? (
+                {_isSelfRoom ? null : isSystemPeer ? (   /* 나와의 채팅은 나가기 행 자체를 숨김 */
                   <div title="시스템 계정과의 대화는 나갈 수 없습니다"
                     style={{ width:'100%', padding:'9px 14px', display:'flex', alignItems:'center',
                       gap:10, fontSize:12.5, fontWeight:500, color:'#9CA3AF', cursor:'not-allowed' }}>

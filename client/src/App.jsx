@@ -136,7 +136,7 @@ function AdminRoute({ children }) {
   const user  = (() => {
     try { return JSON.parse(localStorage.getItem('at_admin_user') || 'null') } catch { return null }
   })()
-  if (!token || !user?.isAdmin) return <Navigate to="/admin/login" replace />
+  if (!token || !user?.isAdmin) return <Navigate to="/sysadmin/login" replace />
   return children
 }
 
@@ -146,7 +146,7 @@ function AdminLoginRoute({ children }) {
   const user  = (() => {
     try { return JSON.parse(localStorage.getItem('at_admin_user') || 'null') } catch { return null }
   })()
-  if (token && user?.isAdmin) return <Navigate to="/admin" replace />
+  if (token && user?.isAdmin) return <Navigate to="/sysadmin" replace />
   return children
 }
 
@@ -191,7 +191,7 @@ export default function App() {
     // 관리자 페이지는 별도 토큰 체계 → 건너뜀
     const path = (typeof window !== 'undefined' ? window.location.pathname : '') || ''
     //   [2026-11-24] /tenant-admin 은 일반 로그인 세션 기반이므로 예외(쿠키 복원 필요)
-    if (path.includes('/admin') && !path.includes('/tenant-admin')) { setBooting(false); return }
+    if (path.includes('/sysadmin')) { setBooting(false); return }
 
     // 이미 토큰 보유(스토어 또는 localStorage)면 쿠키 조회 불필요 → 즉시 진행
     const hasToken = storeToken
@@ -227,10 +227,14 @@ export default function App() {
           <Route path="/chat"        element={<PrivateRoute><ErrorBoundary><ChatPage /></ErrorBoundary></PrivateRoute>} />
           {/* [FIX 2026-05-08 v6] 멤버용 채팅방 URL — 라우트 파라미터로 방 자동 진입 */}
           <Route path="/chat/r/:roomId" element={<PrivateRoute><ErrorBoundary><ChatPage /></ErrorBoundary></PrivateRoute>} />
-          <Route path="/admin/login" element={<AdminLoginRoute><AdminLoginPage /></AdminLoginRoute>} />
-          <Route path="/admin"       element={<AdminRoute><AdminPage /></AdminRoute>} />
+          {/* [CHANGE] 시스템 관리자 = /sysadmin (기존 /admin), 고객사 관리자 = /admin (기존 /tenant-admin) */}
+          <Route path="/sysadmin/login" element={<AdminLoginRoute><AdminLoginPage /></AdminLoginRoute>} />
+          <Route path="/sysadmin"       element={<AdminRoute><AdminPage /></AdminRoute>} />
           {/* [NEW 2026-11-24] 고객사(ERP 회원사) 관리자 — 일반 로그인 + 비밀번호 재확인 */}
-          <Route path="/tenant-admin" element={<PrivateRoute><ErrorBoundary><TenantAdminPage /></ErrorBoundary></PrivateRoute>} />
+          <Route path="/admin" element={<PrivateRoute><ErrorBoundary><TenantAdminPage /></ErrorBoundary></PrivateRoute>} />
+          {/* 구 주소 호환 — 북마크/이전 링크 */}
+          <Route path="/admin/login"   element={<Navigate to="/sysadmin/login" replace />} />
+          <Route path="/tenant-admin"  element={<Navigate to="/admin" replace />} />
           {/* [NEW 2026-09-13] 사용 제한 — PublicRoute 로 감싸지 않는다.
               토큰이 남아 있으면 /chat 으로 튕겨 안내를 볼 수 없다. */}
           <Route path="/restricted" element={<RestrictedPage />} />

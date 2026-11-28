@@ -28,7 +28,7 @@ adminHttp.interceptors.response.use(
     if (status === 401 && url !== '/admin/login') {
       localStorage.removeItem('at_admin_token')
       localStorage.removeItem('at_admin_user')
-      window.location.href = '/talk/admin/login'
+      window.location.href = '/talk/sysadmin/login'
     }
     let msg = '서버 오류'
     if (status === 502 || status === 503 || status === 504) {
@@ -93,6 +93,9 @@ export const adminAPI = {
   setUserAvatar:    (id, avatar_base64)  => adminHttp.put(`/admin/users/${id}/avatar`, { avatar_base64 }),
   setUserTenant:    (id, tenant_id)      => adminHttp.put(`/admin/users/${id}/tenant`, { tenant_id }),
   setUserName:      (id, username)       => adminHttp.put(`/admin/users/${id}/name`, { username }),
+  // [NEW] 개발환경 — Docker 서비스 링크 / 테이블 구조
+  devServices:      ()                   => adminHttp.get('/admin/dev/services'),
+  devTables:        ()                   => adminHttp.get('/admin/dev/tables'),
   diskStats:        (limit=15)           => adminHttp.get(`/admin/disk-stats?limit=${limit}`),
   monitorLive:      ()                   => adminHttp.get('/admin/monitor/live'),
   erpSyncErrors:    (params={})          => adminHttp.get('/admin/erp-sync-errors', { params }),

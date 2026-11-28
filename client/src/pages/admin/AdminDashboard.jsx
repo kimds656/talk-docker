@@ -23,10 +23,10 @@ function StatusDot({ status }) {
 
 function Badge({ status, label }) {
   const map = {
-    ok:      { bg:'rgba(52,211,153,0.15)', color:'#34d399' },
-    warning: { bg:'rgba(251,191,36,0.15)', color:'#fbbf24' },
-    error:   { bg:'rgba(248,113,113,0.15)', color:'#f87171'  },
-    info:    { bg:'rgba(96,165,250,0.15)', color:'#60a5fa'    },
+    ok:      { bg:'rgba(52,211,153,0.15)', color:'#059669' },
+    warning: { bg:'rgba(251,191,36,0.15)', color:'#d97706' },
+    error:   { bg:'rgba(248,113,113,0.15)', color:'#dc2626'  },
+    info:    { bg:'rgba(96,165,250,0.15)', color:'#2563eb'    },
   }
   const s = map[status] || map.info
   return (
@@ -40,13 +40,13 @@ function Badge({ status, label }) {
 function Card({ children, onClick, style }) {
   return (
     <div onClick={onClick}
-      style={{ background:'#0d1829',
-        border:'0.5px solid rgba(255,255,255,0.07)',
+      style={{ background:'var(--ad-card)',
+        border:'0.5px solid rgba(15,23,42,0.10)',
         borderRadius:10, padding:'12px 14px',
         cursor: onClick ? 'pointer' : 'default',
         transition:'border-color .15s', ...style }}
       onMouseEnter={e => onClick && (e.currentTarget.style.borderColor='rgba(255,255,255,0.18)')}
-      onMouseLeave={e => onClick && (e.currentTarget.style.borderColor='rgba(255,255,255,0.07)')}>
+      onMouseLeave={e => onClick && (e.currentTarget.style.borderColor='rgba(15,23,42,0.10)')}>
       {children}
     </div>
   )
@@ -56,7 +56,7 @@ function CardHeader({ title, dot, badge }) {
   return (
     <div style={{ display:'flex', alignItems:'center', gap:5, marginBottom:6 }}>
       {dot && <StatusDot status={dot} />}
-      <span style={{ fontSize:11, fontWeight:500, color:'#e2e8f4', flex:1 }}>{title}</span>
+      <span style={{ fontSize:11, fontWeight:500, color:'var(--ad-text)', flex:1 }}>{title}</span>
       {badge}
     </div>
   )
@@ -65,20 +65,20 @@ function CardHeader({ title, dot, badge }) {
 function RowItem({ label, value, valueColor }) {
   return (
     <div style={{ display:'flex', alignItems:'center', padding:'4px 0',
-      borderBottom:'0.5px solid rgba(255,255,255,0.07)' }}>
-      <span style={{ fontSize:10, color:'#7a8aaa', flex:1 }}>{label}</span>
-      <span style={{ fontSize:10, fontWeight:500, color: valueColor || '#e2e8f4' }}>{value}</span>
+      borderBottom:'0.5px solid rgba(15,23,42,0.10)' }}>
+      <span style={{ fontSize:10, color:'var(--ad-muted)', flex:1 }}>{label}</span>
+      <span style={{ fontSize:10, fontWeight:500, color: valueColor || 'var(--ad-text)' }}>{value}</span>
     </div>
   )
 }
 
 function Divider() {
-  return <div style={{ height:'0.5px', background:'rgba(255,255,255,0.07)', margin:'6px 0' }} />
+  return <div style={{ height:'0.5px', background:'rgba(15,23,42,0.10)', margin:'6px 0' }} />
 }
 
 function GaugeBar({ pct, color }) {
   return (
-    <div style={{ height:5, borderRadius:3, background:'#1a2235', overflow:'hidden', marginTop:3 }}>
+    <div style={{ height:5, borderRadius:3, background:'var(--ad-track)', overflow:'hidden', marginTop:3 }}>
       <div style={{ height:'100%', borderRadius:3, background:color, width:`${Math.min(pct,100)}%`, transition:'width .4s' }} />
     </div>
   )
@@ -86,7 +86,7 @@ function GaugeBar({ pct, color }) {
 
 function SectionLabel({ children }) {
   return (
-    <div style={{ fontSize:10, color:'#4a5a7a', fontWeight:500, letterSpacing:'.04em' }}>
+    <div style={{ fontSize:10, color:'var(--ad-sub)', fontWeight:500, letterSpacing:'.04em' }}>
       {children}
     </div>
   )
@@ -94,7 +94,7 @@ function SectionLabel({ children }) {
 
 function DetailLink({ onClick }) {
   return (
-    <div style={{ fontSize:10, color:'#60a5fa', textAlign:'right', cursor:'pointer' }}
+    <div style={{ fontSize:10, color:'#2563eb', textAlign:'right', cursor:'pointer' }}
       onClick={e => { e.stopPropagation(); onClick?.() }}>
       상세 →
     </div>
@@ -115,21 +115,21 @@ function fmtShort(dt) {
 
 // ── 시스템 카드들 ──────────────────────────────────────────
 function CpuCard({ data }) {
-  if (!data) return <Card><div style={{ fontSize:11, color:'#4a5a7a', textAlign:'center', padding:'16px 0' }}>데이터 없음</div></Card>
+  if (!data) return <Card><div style={{ fontSize:11, color:'var(--ad-sub)', textAlign:'center', padding:'16px 0' }}>데이터 없음</div></Card>
   const pct = data.pct ?? 0
   return (
     <Card>
       <CardHeader title="CPU" dot={data.status||'unknown'}
         badge={<Badge status={data.status} label={data.status==='ok'?'정상':data.status==='warning'?'주의':'오류'} />} />
-      <div style={{ fontSize:22, fontWeight:500, color:'#e2e8f4', lineHeight:1 }}>
-        {pct}<span style={{ fontSize:11, color:'#7a8aaa' }}>%</span>
+      <div style={{ fontSize:22, fontWeight:500, color:'var(--ad-text)', lineHeight:1 }}>
+        {pct}<span style={{ fontSize:11, color:'var(--ad-muted)' }}>%</span>
       </div>
-      <div style={{ fontSize:10, color:'#4a5a7a', margin:'2px 0 5px' }}>
+      <div style={{ fontSize:10, color:'var(--ad-sub)', margin:'2px 0 5px' }}>
         {data.cores}코어 · load {data.load1}
       </div>
       <GaugeBar pct={pct} color="#3b82f6" />
       {data.uptime != null && (
-        <div style={{ fontSize:10, color:'#4a5a7a', marginTop:4 }}>
+        <div style={{ fontSize:10, color:'var(--ad-sub)', marginTop:4 }}>
           uptime {data.uptime}h
         </div>
       )}
@@ -148,29 +148,29 @@ function DiskCard({ data, dbData, onDetail }) {
       {data ? (
         <>
           <div style={{ fontSize:22, fontWeight:500, color, lineHeight:1 }}>
-            {pct}<span style={{ fontSize:11, color:'#7a8aaa' }}>%</span>
+            {pct}<span style={{ fontSize:11, color:'var(--ad-muted)' }}>%</span>
           </div>
-          <div style={{ fontSize:10, color:'#4a5a7a', margin:'2px 0 5px' }}>
+          <div style={{ fontSize:10, color:'var(--ad-sub)', margin:'2px 0 5px' }}>
             {data.usedGB} / {data.totalGB} GB
           </div>
           <GaugeBar pct={pct} color={color} />
-          <div style={{ fontSize:10, color:'#4a5a7a', marginTop:4 }}>
+          <div style={{ fontSize:10, color:'var(--ad-sub)', marginTop:4 }}>
             여유 {data.availGB} GB
           </div>
         </>
       ) : (
-        <div style={{ fontSize:11, color:'#4a5a7a', padding:'8px 0' }}>OS 데이터 없음</div>
+        <div style={{ fontSize:11, color:'var(--ad-sub)', padding:'8px 0' }}>OS 데이터 없음</div>
       )}
       {/* postgres DB 크기 */}
-      <div style={{ marginTop:6, paddingTop:6, borderTop:'0.5px solid rgba(255,255,255,0.07)' }}>
+      <div style={{ marginTop:6, paddingTop:6, borderTop:'0.5px solid rgba(15,23,42,0.10)' }}>
         <div style={{ display:'flex', alignItems:'center', gap:4, marginBottom:3 }}>
-          <Database size={10} style={{ color:'#4a5a7a' }} />
-          <span style={{ fontSize:10, color:'#4a5a7a' }}>postgres</span>
+          <Database size={10} style={{ color:'var(--ad-sub)' }} />
+          <span style={{ fontSize:10, color:'var(--ad-sub)' }}>postgres</span>
         </div>
         {dbData ? (
-          <div style={{ fontSize:11, fontWeight:500, color:'#60a5fa' }}>{dbData.total_pretty}</div>
+          <div style={{ fontSize:11, fontWeight:500, color:'#2563eb' }}>{dbData.total_pretty}</div>
         ) : (
-          <div style={{ fontSize:10, color:'#3a4a6a' }}>—</div>
+          <div style={{ fontSize:10, color:'var(--ad-sub)' }}>—</div>
         )}
       </div>
       {onDetail && (
@@ -191,7 +191,7 @@ function SyncCard({ logs, onDetail }) {
       <div style={{ display:'flex', flexDirection:'column' }}>
         <RowItem label="마지막" value={fmtShort(last?.started_at||last?.created_at)} />
         <RowItem label="처리" value={last?.synced_count != null ? `${last.synced_count}건` : '—'} />
-        {errCnt > 0 && <RowItem label="7일 오류" value={`${errCnt}건`} valueColor="#f87171" />}
+        {errCnt > 0 && <RowItem label="7일 오류" value={`${errCnt}건`} valueColor="#dc2626" />}
       </div>
       <Divider />
       <DetailLink onClick={onDetail} />
@@ -228,14 +228,14 @@ function ErrorCard({ logs, onDetail }) {
         badge={<Badge status={status} label={errCnt>0?`오류 ${errCnt}`:warnCnt>0?`경고 ${warnCnt}`:'정상'} />} />
       <div style={{ display:'flex', flexDirection:'column' }}>
         <RowItem label="24h 오류" value={`${errCnt}건`}
-          valueColor={errCnt>0?'#f87171':undefined} />
+          valueColor={errCnt>0?'#dc2626':undefined} />
         <RowItem label="24h 경고" value={`${warnCnt}건`}
-          valueColor={warnCnt>0?'#fbbf24':undefined} />
+          valueColor={warnCnt>0?'#d97706':undefined} />
         <RowItem label="7일 누적" value={`${(logs||[]).length}건`} />
       </div>
       <Divider />
       {lastErr ? (
-        <div style={{ fontSize:10, color:'#f87171', cursor:'pointer',
+        <div style={{ fontSize:10, color:'#dc2626', cursor:'pointer',
           overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}
           onClick={onDetail}>
           {lastErr.message || '오류 발생'} →
@@ -247,7 +247,7 @@ function ErrorCard({ logs, onDetail }) {
 
 function ActivityBar({ data }) {
   if (!data?.length) return (
-    <div style={{ textAlign:'center', color:'#4a5a7a', fontSize:11, padding:'12px 0' }}>
+    <div style={{ textAlign:'center', color:'var(--ad-sub)', fontSize:11, padding:'12px 0' }}>
       데이터 없음
     </div>
   )
@@ -309,7 +309,7 @@ export default function AdminDashboard({ onNavigate, onOpenMonitor }) {
 
   if (loading) return (
     <div style={{ display:'flex', alignItems:'center', justifyContent:'center', height:200,
-      color:'#4a5a7a' }}>
+      color:'var(--ad-sub)' }}>
       <Activity size={20} style={{ animation:'spin 1s linear infinite' }} />
       <style>{`@keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}`}</style>
     </div>
@@ -322,15 +322,15 @@ export default function AdminDashboard({ onNavigate, onOpenMonitor }) {
       {/* 헤더 */}
       <div style={{ display:'flex', justifyContent:'flex-end', alignItems:'center', gap:8 }}>
         {lastRefresh && (
-          <span style={{ fontSize:10, color:'#4a5a7a' }}>
+          <span style={{ fontSize:10, color:'var(--ad-sub)' }}>
             {lastRefresh.toLocaleTimeString('ko-KR')} 기준
           </span>
         )}
         <button onClick={load}
           style={{ display:'flex', alignItems:'center', gap:4, padding:'4px 10px',
-            border:'0.5px solid rgba(255,255,255,0.07)', borderRadius:7,
-            background:'#0d1829', fontSize:10,
-            color:'#7a8aaa', cursor:'pointer' }}>
+            border:'0.5px solid rgba(15,23,42,0.10)', borderRadius:7,
+            background:'var(--ad-card)', fontSize:10,
+            color:'var(--ad-muted)', cursor:'pointer' }}>
           <RefreshCw size={10} /> 새로고침
         </button>
       </div>
@@ -342,7 +342,7 @@ export default function AdminDashboard({ onNavigate, onOpenMonitor }) {
           style={{ display:'flex', alignItems:'center', gap:5, padding:'5px 11px',
             border:'0.5px solid rgba(96,165,250,0.4)', borderRadius:7,
             background:'rgba(96,165,250,0.10)', fontSize:11, fontWeight:600,
-            color:'#60a5fa', cursor:'pointer' }}>
+            color:'#2563eb', cursor:'pointer' }}>
           <Activity size={12} /> 실시간 통합 모니터링
         </button>
       </div>
@@ -359,16 +359,16 @@ export default function AdminDashboard({ onNavigate, onOpenMonitor }) {
       <div style={{ ...GRID, gridTemplateColumns:'repeat(4,minmax(0,1fr))' }}>
         {/* 회원사 */}
         <Card onClick={() => onNavigate?.('tenants')}>
-          <div style={{ fontSize:10, color:'#4a5a7a', marginBottom:4 }}>회원사</div>
-          <div style={{ fontSize:22, fontWeight:500, color:'#e2e8f4' }}>{s.active_tenants ?? '—'}</div>
-          <div style={{ fontSize:10, color:'#7a8aaa', marginTop:2 }}>
+          <div style={{ fontSize:10, color:'var(--ad-sub)', marginBottom:4 }}>회원사</div>
+          <div style={{ fontSize:22, fontWeight:500, color:'var(--ad-text)' }}>{s.active_tenants ?? '—'}</div>
+          <div style={{ fontSize:10, color:'var(--ad-muted)', marginTop:2 }}>
             활성 · 비활성 {s.inactive_tenants||0}
           </div>
         </Card>
         {/* 회원 */}
         <Card onClick={() => onNavigate?.('users')}>
-          <div style={{ fontSize:10, color:'#4a5a7a', marginBottom:4 }}>회원</div>
-          <div style={{ fontSize:22, fontWeight:500, color:'#e2e8f4' }}>{s.total_users ?? '—'}</div>
+          <div style={{ fontSize:10, color:'var(--ad-sub)', marginBottom:4 }}>회원</div>
+          <div style={{ fontSize:22, fontWeight:500, color:'var(--ad-text)' }}>{s.total_users ?? '—'}</div>
           <div style={{ display:'flex', gap:4, marginTop:5 }}>
             {Number(s.pending_users)>0 && <Badge status="warning" label={`대기 ${s.pending_users}`} />}
             {Number(s.locked_users)>0    && <Badge status="error"   label={`잠금 ${s.locked_users}`}    />}
@@ -377,19 +377,19 @@ export default function AdminDashboard({ onNavigate, onOpenMonitor }) {
         </Card>
         {/* 메시지 */}
         <Card>
-          <div style={{ fontSize:10, color:'#4a5a7a', marginBottom:4 }}>메시지</div>
-          <div style={{ fontSize:22, fontWeight:500, color:'#e2e8f4' }}>
+          <div style={{ fontSize:10, color:'var(--ad-sub)', marginBottom:4 }}>메시지</div>
+          <div style={{ fontSize:22, fontWeight:500, color:'var(--ad-text)' }}>
             {Number(s.total_messages||0).toLocaleString()}
           </div>
-          <div style={{ fontSize:10, color:'#7a8aaa', marginTop:2 }}>오늘 {s.messages_24h||0}건</div>
+          <div style={{ fontSize:10, color:'var(--ad-muted)', marginTop:2 }}>오늘 {s.messages_24h||0}건</div>
         </Card>
         {/* 쪽지 */}
         <Card>
-          <div style={{ fontSize:10, color:'#4a5a7a', marginBottom:4 }}>쪽지</div>
-          <div style={{ fontSize:22, fontWeight:500, color:'#e2e8f4' }}>
+          <div style={{ fontSize:10, color:'var(--ad-sub)', marginBottom:4 }}>쪽지</div>
+          <div style={{ fontSize:22, fontWeight:500, color:'var(--ad-text)' }}>
             {Number(s.total_notes||0).toLocaleString()}
           </div>
-          <div style={{ fontSize:10, color:'#7a8aaa', marginTop:2 }}>신규 {s.new_users_7d||0}명 (7일)</div>
+          <div style={{ fontSize:10, color:'var(--ad-muted)', marginTop:2 }}>신규 {s.new_users_7d||0}명 (7일)</div>
         </Card>
       </div>
 
@@ -398,32 +398,32 @@ export default function AdminDashboard({ onNavigate, onOpenMonitor }) {
         {/* 회원사 현황 */}
         <Card>
           <div style={{ display:'flex', alignItems:'center', marginBottom:8 }}>
-            <span style={{ fontSize:12, fontWeight:500, color:'#e2e8f4' }}>회원사별 현황</span>
-            <span style={{ fontSize:10, color:'#60a5fa', marginLeft:'auto', cursor:'pointer' }}
+            <span style={{ fontSize:12, fontWeight:500, color:'var(--ad-text)' }}>회원사별 현황</span>
+            <span style={{ fontSize:10, color:'#2563eb', marginLeft:'auto', cursor:'pointer' }}
               onClick={() => onNavigate?.('tenants')}>전체 →</span>
           </div>
           {(dash?.tenantStats||[]).slice(0,5).map((t, i) => {
             const COLORS = ['#3b82f6','#8b5cf6','#14b8a6','#f59e0b','#ef4444']
             return (
               <div key={t.id} style={{ display:'flex', alignItems:'center', gap:7, padding:'4px 0',
-                borderBottom:'0.5px solid rgba(255,255,255,0.07)' }}>
+                borderBottom:'0.5px solid rgba(15,23,42,0.10)' }}>
                 <span style={{ width:6, height:6, borderRadius:'50%', background:COLORS[i%5], flexShrink:0 }} />
-                <span style={{ fontSize:11, color:'#7a8aaa', flex:1,
+                <span style={{ fontSize:11, color:'var(--ad-muted)', flex:1,
                   overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>
                   {t.tenant_name}
                 </span>
                 <span style={{ fontSize:9, padding:'1px 5px', borderRadius:4,
-                  background:'#1a2235', color:'#7a8aaa' }}>
+                  background:'var(--ad-track)', color:'var(--ad-muted)' }}>
                   {t.user_count}명
                 </span>
-                <span style={{ fontSize:11, fontWeight:500, color:'#e2e8f4', minWidth:32, textAlign:'right' }}>
+                <span style={{ fontSize:11, fontWeight:500, color:'var(--ad-text)', minWidth:32, textAlign:'right' }}>
                   {Number(t.msg_count||0).toLocaleString()}
                 </span>
               </div>
             )
           })}
           {!dash?.tenantStats?.length && (
-            <div style={{ fontSize:11, color:'#4a5a7a', padding:'12px 0', textAlign:'center' }}>
+            <div style={{ fontSize:11, color:'var(--ad-sub)', padding:'12px 0', textAlign:'center' }}>
               데이터 없음
             </div>
           )}
@@ -432,13 +432,13 @@ export default function AdminDashboard({ onNavigate, onOpenMonitor }) {
         {/* 7일 트렌드 */}
         <Card>
           <div style={{ display:'flex', alignItems:'center', marginBottom:8 }}>
-            <span style={{ fontSize:12, fontWeight:500, color:'#e2e8f4' }}>7일 메시지 트렌드</span>
-            <span style={{ fontSize:10, color:'#4a5a7a', marginLeft:'auto', cursor:'pointer' }}
+            <span style={{ fontSize:12, fontWeight:500, color:'var(--ad-text)' }}>7일 메시지 트렌드</span>
+            <span style={{ fontSize:10, color:'var(--ad-sub)', marginLeft:'auto', cursor:'pointer' }}
               onClick={() => onNavigate?.('stats')}>통계 →</span>
           </div>
           <ActivityBar data={dash?.activity} />
           {dash?.activity?.length > 0 && (
-            <div style={{ display:'flex', justifyContent:'space-between', marginTop:6, fontSize:10, color:'#4a5a7a' }}>
+            <div style={{ display:'flex', justifyContent:'space-between', marginTop:6, fontSize:10, color:'var(--ad-sub)' }}>
               <span>일평균 {Math.round(dash.activity.reduce((a,d)=>a+Number(d.cnt),0)/dash.activity.length).toLocaleString()}건</span>
             </div>
           )}
@@ -448,28 +448,28 @@ export default function AdminDashboard({ onNavigate, onOpenMonitor }) {
       {/* ── 4행: 최근 가입 회원 ── */}
       <Card>
         <div style={{ display:'flex', alignItems:'center', marginBottom:8 }}>
-          <Clock size={12} style={{ color:'#4a5a7a', marginRight:5 }} />
-          <span style={{ fontSize:12, fontWeight:500, color:'#e2e8f4' }}>최근 가입 회원</span>
-          <span style={{ fontSize:10, color:'#60a5fa', marginLeft:'auto', cursor:'pointer' }}
+          <Clock size={12} style={{ color:'var(--ad-sub)', marginRight:5 }} />
+          <span style={{ fontSize:12, fontWeight:500, color:'var(--ad-text)' }}>최근 가입 회원</span>
+          <span style={{ fontSize:10, color:'#2563eb', marginLeft:'auto', cursor:'pointer' }}
             onClick={() => onNavigate?.('users')}>전체 →</span>
         </div>
         {/* 헤더 */}
         <div style={{ display:'grid', gridTemplateColumns:'1.2fr 1.8fr 1.4fr 80px 70px', gap:8,
-          fontSize:10, color:'#4a5a7a', paddingBottom:5,
-          borderBottom:'0.5px solid rgba(255,255,255,0.07)' }}>
+          fontSize:10, color:'var(--ad-sub)', paddingBottom:5,
+          borderBottom:'0.5px solid rgba(15,23,42,0.10)' }}>
           {['이름','이메일','회원사','가입일','상태'].map(h => <span key={h}>{h}</span>)}
         </div>
         {/* 행 */}
         {(dash?.recentUsers||[]).map(u => (
           <div key={u.id} style={{ display:'grid', gridTemplateColumns:'1.2fr 1.8fr 1.4fr 80px 70px', gap:8,
-            fontSize:11, padding:'6px 0', borderBottom:'0.5px solid rgba(255,255,255,0.07)', alignItems:'center' }}>
-            <span style={{ fontWeight:500, color:'#e2e8f4',
+            fontSize:11, padding:'6px 0', borderBottom:'0.5px solid rgba(15,23,42,0.10)', alignItems:'center' }}>
+            <span style={{ fontWeight:500, color:'var(--ad-text)',
               overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{u.username}</span>
-            <span style={{ color:'#7a8aaa', overflow:'hidden',
+            <span style={{ color:'var(--ad-muted)', overflow:'hidden',
               textOverflow:'ellipsis', whiteSpace:'nowrap', fontSize:10 }}>{u.email}</span>
-            <span style={{ color:'#7a8aaa', overflow:'hidden',
+            <span style={{ color:'var(--ad-muted)', overflow:'hidden',
               textOverflow:'ellipsis', whiteSpace:'nowrap', fontSize:10 }}>{u.tenant_name}</span>
-            <span style={{ color:'#4a5a7a', fontSize:10 }}>
+            <span style={{ color:'var(--ad-sub)', fontSize:10 }}>
               {new Date(u.created_at).toLocaleDateString('ko-KR',{month:'numeric',day:'numeric'})}
             </span>
             <Badge status={u.is_approved?'ok':'warning'} label={u.is_approved?'승인':'대기'} />
@@ -477,7 +477,7 @@ export default function AdminDashboard({ onNavigate, onOpenMonitor }) {
         ))}
         {!dash?.recentUsers?.length && (
           <div style={{ padding:'12px 0', textAlign:'center', fontSize:11,
-            color:'#4a5a7a' }}>데이터 없음</div>
+            color:'var(--ad-sub)' }}>데이터 없음</div>
         )}
       </Card>
     </div>

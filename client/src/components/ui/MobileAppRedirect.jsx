@@ -17,6 +17,7 @@
 
 import { useEffect, useState } from 'react'
 import { useLocation } from 'react-router-dom'
+import { appConfirm } from './AppDialog'
 
 /* ── 스토어 URL ─────────────────────────────────────────────── */
 // [CHANGE 2026-09-01] 실제 배포 주소 반영 (HelpModal.jsx QRSection 과 동일하게 유지)
@@ -91,11 +92,11 @@ export default function MobileAppRedirect() {
     window.location.href = currentUrl
 
     // 1.5 초 안에 visibility 가 hidden 으로 바뀌지 않으면 = 앱 미설치
-    setTimeout(() => {
+    setTimeout(async () => {
       document.removeEventListener('visibilitychange', onVis)
       if (!didHide) {
-        // 스토어로 이동 (사용자 의사 확인)
-        if (confirm('talk 앱이 설치되어 있지 않은 것 같아요.\n앱 스토어로 이동할까요?')) {
+        // 스토어로 이동 (사용자 의사 확인) — 브라우저 기본 confirm 대신 앱 팝업
+        if (await appConfirm({ message: 'talk 앱이 설치되어 있지 않은 것 같아요.\n앱 스토어로 이동할까요?', confirmLabel: '이동' })) {
           window.location.href = storeUrl
         }
       }

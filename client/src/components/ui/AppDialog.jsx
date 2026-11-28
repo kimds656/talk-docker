@@ -66,7 +66,14 @@ export function AppDialogHost() {
 
   useEffect(() => {
     _open = (s) => setState(s)
-    return () => { _open = null }
+    // [NEW] 전수 대응 — 코드 어디서든 alert()/window.alert() 를 호출해도 브라우저 기본 팝업
+    //   ("talk.k-fs.co.kr:50443 내용:") 대신 앱 팝업으로 표시한다. (호스트 미마운트 시에만 원래 alert)
+    const nativeAlert = window.alert
+    window.alert = (msg) => {
+      if (!_open) { try { nativeAlert.call(window, msg) } catch {} ; return }
+      appAlert(String(msg ?? ''))
+    }
+    return () => { _open = null; window.alert = nativeAlert }
   }, [])
 
   // prompt 는 최소 길이를 채워야 확인 가능

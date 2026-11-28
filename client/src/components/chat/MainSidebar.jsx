@@ -665,7 +665,7 @@ function ChatPanel({ onSelectRoom, onNewDirect, onNewGroup, onExternalInvite, is
   }, [])
 
   function getRoomName(room) {
-    if (room.isSelf) return '나와의 채팅'
+    if (room.isSelf) return `${getDisplayName(user)} (나)`   // 주소록 '이름 (나)' 와 동일
     if (room.type === 'direct') {
       const otherId   = room.members?.find(id => id !== user?.id)
       const otherUser = users.find(u => u.id === otherId)
@@ -5016,7 +5016,7 @@ export default function Sidebar({
         {/* [FIX] position:relative를 at-nav-bot 전체에 적용 → 드롭다운이 사이드바 우측 정확히 표시 */}
         <div className="at-nav-bot" style={{ position:'relative' }} ref={profileRef}>
           {isAdmin && (
-            <div className="at-nv" onClick={() => window.location.href = '/admin'} title="관리자 콘솔">
+            <div className="at-nv" onClick={() => window.location.href = '/talk/sysadmin'} title="관리자 콘솔">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
               </svg>

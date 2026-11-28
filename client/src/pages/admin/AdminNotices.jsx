@@ -5,6 +5,7 @@
 import { useState, useEffect } from 'react'
 import { Plus, Edit2, Trash2, RefreshCw, CheckCircle, PauseCircle, Pin, X, Megaphone } from 'lucide-react'
 import { adminAPI } from '../../api/adminApi'
+import { appConfirm } from '../../components/ui/AppDialog'   // 브라우저 기본 confirm 대신 앱 팝업
 
 const PRIORITY_META = {
   0: { label: '일반', color: '#64748b', bg: 'rgba(100,116,139,0.12)' },
@@ -75,21 +76,21 @@ function NoticeFormModal({ notice, onClose, onSave }) {
     }} onClick={e => e.target === e.currentTarget && onClose()}>
       <div style={{
         width:560, maxWidth:'100%', maxHeight:'90vh',
-        background:'#0b1424', borderRadius:12,
-        border:'1px solid rgba(255,255,255,0.08)',
+        background:'var(--ad-card)', borderRadius:12,
+        border:'1px solid rgba(15,23,42,0.10)',
         display:'flex', flexDirection:'column',
       }}>
         {/* 헤더 */}
         <div style={{
-          padding:'14px 18px', borderBottom:'1px solid rgba(255,255,255,0.05)',
+          padding:'14px 18px', borderBottom:'1px solid rgba(15,23,42,0.06)',
           display:'flex', alignItems:'center', justifyContent:'space-between',
           flexShrink:0,
         }}>
-          <span style={{ fontSize:14, fontWeight:700, color:'#e2e8f4' }}>
+          <span style={{ fontSize:14, fontWeight:700, color:'var(--ad-text)' }}>
             {isEdit ? '공지 수정' : '공지 작성'}
           </span>
           <button onClick={onClose}
-            style={{ background:'none', border:'none', color:'#4a5a7a', cursor:'pointer', fontSize:18 }}>
+            style={{ background:'none', border:'none', color:'var(--ad-sub)', cursor:'pointer', fontSize:18 }}>
             ✕
           </button>
         </div>
@@ -98,27 +99,27 @@ function NoticeFormModal({ notice, onClose, onSave }) {
         <div style={{ padding:'16px 18px', overflowY:'auto', display:'flex', flexDirection:'column', gap:12 }}>
 
           <div>
-            <label style={{ fontSize:11, color:'#6a7a9a', display:'block', marginBottom:4 }}>제목 *</label>
+            <label style={{ fontSize:11, color:'var(--ad-muted)', display:'block', marginBottom:4 }}>제목 *</label>
             <input value={form.title} onChange={e => setForm(p => ({ ...p, title: e.target.value }))}
               placeholder="공지 제목 (200자 이내)"
               maxLength={200}
               style={{
                 width:'100%', padding:'8px 10px', borderRadius:7,
-                border:'1px solid rgba(255,255,255,0.1)',
-                background:'rgba(255,255,255,0.04)', color:'#e2e8f4',
+                border:'1px solid rgba(15,23,42,0.12)',
+                background:'rgba(15,23,42,0.05)', color:'var(--ad-text)',
                 fontSize:13, fontFamily:'inherit', outline:'none', boxSizing:'border-box',
               }}/>
           </div>
 
           <div>
-            <label style={{ fontSize:11, color:'#6a7a9a', display:'block', marginBottom:4 }}>내용 *</label>
+            <label style={{ fontSize:11, color:'var(--ad-muted)', display:'block', marginBottom:4 }}>내용 *</label>
             <textarea value={form.content} onChange={e => setForm(p => ({ ...p, content: e.target.value }))}
               rows={8}
               placeholder="공지사항 내용을 입력하세요. 줄바꿈 그대로 표시됩니다."
               style={{
                 width:'100%', padding:'8px 10px', borderRadius:7,
-                border:'1px solid rgba(255,255,255,0.1)',
-                background:'rgba(255,255,255,0.04)', color:'#e2e8f4',
+                border:'1px solid rgba(15,23,42,0.12)',
+                background:'rgba(15,23,42,0.05)', color:'var(--ad-text)',
                 fontSize:13, fontFamily:'inherit', outline:'none', resize:'vertical',
                 lineHeight:1.7, boxSizing:'border-box',
               }}/>
@@ -126,12 +127,12 @@ function NoticeFormModal({ notice, onClose, onSave }) {
 
           <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:10 }}>
             <div>
-              <label style={{ fontSize:11, color:'#6a7a9a', display:'block', marginBottom:4 }}>중요도</label>
+              <label style={{ fontSize:11, color:'var(--ad-muted)', display:'block', marginBottom:4 }}>중요도</label>
               <select value={form.priority} onChange={e => setForm(p => ({ ...p, priority: Number(e.target.value) }))}
                 style={{
                   width:'100%', padding:'8px 10px', borderRadius:7,
-                  border:'1px solid rgba(255,255,255,0.1)',
-                  background:'rgba(255,255,255,0.04)', color:'#e2e8f4',
+                  border:'1px solid rgba(15,23,42,0.12)',
+                  background:'rgba(15,23,42,0.05)', color:'var(--ad-text)',
                   fontSize:13, fontFamily:'inherit', outline:'none', boxSizing:'border-box',
                 }}>
                 <option value={0}>일반</option>
@@ -140,12 +141,12 @@ function NoticeFormModal({ notice, onClose, onSave }) {
               </select>
             </div>
             <div>
-              <label style={{ fontSize:11, color:'#6a7a9a', display:'block', marginBottom:4 }}>대상</label>
+              <label style={{ fontSize:11, color:'var(--ad-muted)', display:'block', marginBottom:4 }}>대상</label>
               <select value={form.scope} onChange={e => setForm(p => ({ ...p, scope: e.target.value }))}
                 style={{
                   width:'100%', padding:'8px 10px', borderRadius:7,
-                  border:'1px solid rgba(255,255,255,0.1)',
-                  background:'rgba(255,255,255,0.04)', color:'#e2e8f4',
+                  border:'1px solid rgba(15,23,42,0.12)',
+                  background:'rgba(15,23,42,0.05)', color:'var(--ad-text)',
                   fontSize:13, fontFamily:'inherit', outline:'none', boxSizing:'border-box',
                 }}>
                 <option value="all">전체 사용자</option>
@@ -156,25 +157,25 @@ function NoticeFormModal({ notice, onClose, onSave }) {
 
           <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:10 }}>
             <div>
-              <label style={{ fontSize:11, color:'#6a7a9a', display:'block', marginBottom:4 }}>게시 시작 (선택)</label>
+              <label style={{ fontSize:11, color:'var(--ad-muted)', display:'block', marginBottom:4 }}>게시 시작 (선택)</label>
               <input type="datetime-local" value={form.startAt}
                 onChange={e => setForm(p => ({ ...p, startAt: e.target.value }))}
                 style={{
                   width:'100%', padding:'7px 10px', borderRadius:7,
-                  border:'1px solid rgba(255,255,255,0.1)',
-                  background:'rgba(255,255,255,0.04)', color:'#e2e8f4',
+                  border:'1px solid rgba(15,23,42,0.12)',
+                  background:'rgba(15,23,42,0.05)', color:'var(--ad-text)',
                   fontSize:12, fontFamily:'inherit', outline:'none', boxSizing:'border-box',
                   colorScheme: 'dark',
                 }}/>
             </div>
             <div>
-              <label style={{ fontSize:11, color:'#6a7a9a', display:'block', marginBottom:4 }}>게시 종료 (선택)</label>
+              <label style={{ fontSize:11, color:'var(--ad-muted)', display:'block', marginBottom:4 }}>게시 종료 (선택)</label>
               <input type="datetime-local" value={form.endAt}
                 onChange={e => setForm(p => ({ ...p, endAt: e.target.value }))}
                 style={{
                   width:'100%', padding:'7px 10px', borderRadius:7,
-                  border:'1px solid rgba(255,255,255,0.1)',
-                  background:'rgba(255,255,255,0.04)', color:'#e2e8f4',
+                  border:'1px solid rgba(15,23,42,0.12)',
+                  background:'rgba(15,23,42,0.05)', color:'var(--ad-text)',
                   fontSize:12, fontFamily:'inherit', outline:'none', boxSizing:'border-box',
                   colorScheme: 'dark',
                 }}/>
@@ -203,15 +204,15 @@ function NoticeFormModal({ notice, onClose, onSave }) {
 
         {/* 푸터 */}
         <div style={{
-          padding:'12px 18px', borderTop:'1px solid rgba(255,255,255,0.05)',
+          padding:'12px 18px', borderTop:'1px solid rgba(15,23,42,0.06)',
           display:'flex', justifyContent:'flex-end', gap:8,
           flexShrink:0,
         }}>
           <button onClick={onClose}
             style={{
               padding:'8px 16px', borderRadius:7,
-              background:'rgba(255,255,255,0.05)', color:'#a0b0cc',
-              border:'1px solid rgba(255,255,255,0.1)',
+              background:'rgba(15,23,42,0.06)', color:'#a0b0cc',
+              border:'1px solid rgba(15,23,42,0.12)',
               fontSize:12, fontFamily:'inherit', cursor:'pointer',
             }}>
             취소
@@ -264,7 +265,7 @@ export default function AdminNotices() {
   }
 
   async function remove(id, title) {
-    if (!confirm(`공지 "${title}" 을(를) 삭제하시겠습니까?`)) return
+    if (!await appConfirm(`공지 "${title}" 을(를) 삭제하시겠습니까?`)) return
     try {
       await adminAPI.deleteNotice(id)
       await load()
@@ -276,13 +277,13 @@ export default function AdminNotices() {
       {/* 헤더 */}
       <div style={{
         display:'flex', alignItems:'center', justifyContent:'space-between',
-        marginBottom:20, paddingBottom:16, borderBottom:'1px solid rgba(255,255,255,0.05)',
+        marginBottom:20, paddingBottom:16, borderBottom:'1px solid rgba(15,23,42,0.06)',
       }}>
         <div>
-          <h2 style={{ fontSize:18, fontWeight:700, color:'#e2e8f4', margin:0 }}>
+          <h2 style={{ fontSize:18, fontWeight:700, color:'var(--ad-text)', margin:0 }}>
             공지사항 관리
           </h2>
-          <p style={{ fontSize:11, color:'#6a7a9a', margin:'4px 0 0' }}>
+          <p style={{ fontSize:11, color:'var(--ad-muted)', margin:'4px 0 0' }}>
             시스템 공지 작성 · 게시 제어 · 사용자 알림 발송
           </p>
         </div>
@@ -291,8 +292,8 @@ export default function AdminNotices() {
             style={{
               display:'flex', alignItems:'center', gap:6,
               padding:'8px 14px', borderRadius:8,
-              background:'rgba(255,255,255,0.05)', color:'#a0b0cc',
-              border:'1px solid rgba(255,255,255,0.1)',
+              background:'rgba(15,23,42,0.06)', color:'#a0b0cc',
+              border:'1px solid rgba(15,23,42,0.12)',
               fontSize:12, fontFamily:'inherit', cursor:'pointer',
             }}>
             <RefreshCw size={13} style={{ animation: loading ? 'spin 1s linear infinite' : '' }}/>
@@ -321,7 +322,7 @@ export default function AdminNotices() {
           padding:'14px 18px', borderRadius:10,
           background:'rgba(34,197,94,0.05)', border:'1px solid rgba(34,197,94,0.18)',
         }}>
-          <div style={{ fontSize:10, color:'#6a7a9a', marginBottom:4 }}>게시중</div>
+          <div style={{ fontSize:10, color:'var(--ad-muted)', marginBottom:4 }}>게시중</div>
           <div style={{ fontSize:20, fontWeight:700, color:'#22c55e' }}>
             {list.filter(n => n.isActive).length}건
           </div>
@@ -330,7 +331,7 @@ export default function AdminNotices() {
           padding:'14px 18px', borderRadius:10,
           background:'rgba(100,116,139,0.05)', border:'1px solid rgba(100,116,139,0.18)',
         }}>
-          <div style={{ fontSize:10, color:'#6a7a9a', marginBottom:4 }}>중지</div>
+          <div style={{ fontSize:10, color:'var(--ad-muted)', marginBottom:4 }}>중지</div>
           <div style={{ fontSize:20, fontWeight:700, color:'#94a3b8' }}>
             {list.filter(n => !n.isActive).length}건
           </div>
@@ -339,7 +340,7 @@ export default function AdminNotices() {
           padding:'14px 18px', borderRadius:10,
           background:'rgba(245,158,11,0.05)', border:'1px solid rgba(245,158,11,0.18)',
         }}>
-          <div style={{ fontSize:10, color:'#6a7a9a', marginBottom:4 }}>총 조회수</div>
+          <div style={{ fontSize:10, color:'var(--ad-muted)', marginBottom:4 }}>총 조회수</div>
           <div style={{ fontSize:20, fontWeight:700, color:'#f59e0b' }}>
             {list.reduce((s, n) => s + (n.viewCount || 0), 0).toLocaleString()}
           </div>
@@ -348,16 +349,16 @@ export default function AdminNotices() {
 
       {/* 목록 */}
       <div style={{
-        background:'rgba(255,255,255,0.02)', borderRadius:10,
-        border:'1px solid rgba(255,255,255,0.05)', overflow:'hidden',
+        background:'rgba(15,23,42,0.03)', borderRadius:10,
+        border:'1px solid rgba(15,23,42,0.06)', overflow:'hidden',
       }}>
         {loading && list.length === 0 ? (
-          <div style={{ padding:48, textAlign:'center', color:'#4a5a7a', fontSize:13 }}>
+          <div style={{ padding:48, textAlign:'center', color:'var(--ad-sub)', fontSize:13 }}>
             불러오는 중...
           </div>
         ) : list.length === 0 ? (
           <div style={{
-            padding:48, textAlign:'center', color:'#4a5a7a',
+            padding:48, textAlign:'center', color:'var(--ad-sub)',
             display:'flex', flexDirection:'column', alignItems:'center', gap:12,
           }}>
             <Megaphone size={36} style={{ opacity: 0.4 }}/>
@@ -372,7 +373,7 @@ export default function AdminNotices() {
               return (
                 <div key={n.id} style={{
                   padding: '14px 16px',
-                  borderBottom: '1px solid rgba(255,255,255,0.04)',
+                  borderBottom: '1px solid rgba(15,23,42,0.05)',
                   display: 'flex', flexDirection: 'column', gap: 8,
                 }}>
                   {/* 1줄: 상태 + 중요도 + 대상 + 핀 */}
@@ -396,7 +397,7 @@ export default function AdminNotices() {
                     {n.isPinned && <Pin size={12} style={{ color:'#f59e0b', marginLeft: 'auto' }}/>}
                   </div>
                   {/* 2줄: 제목 */}
-                  <div style={{ fontSize: 14, color: '#e2e8f4', fontWeight: 500, lineHeight: 1.4 }}>
+                  <div style={{ fontSize: 14, color: 'var(--ad-text)', fontWeight: 500, lineHeight: 1.4 }}>
                     {n.title}
                   </div>
                   {/* 3줄: 내용 미리보기 */}
@@ -409,7 +410,7 @@ export default function AdminNotices() {
                   </div>
                   {/* 4줄: 메타 정보 */}
                   <div style={{
-                    fontSize: 10, color: '#7a8aaa',
+                    fontSize: 10, color: 'var(--ad-muted)',
                     display: 'flex', alignItems: 'center', gap: 8,
                   }}>
                     <span>조회 {(n.viewCount || 0).toLocaleString()}</span>
@@ -462,14 +463,14 @@ export default function AdminNotices() {
         ) : (
           <table style={{ width:'100%', borderCollapse:'collapse' }}>
             <thead>
-              <tr style={{ background:'rgba(255,255,255,0.03)', borderBottom:'1px solid rgba(255,255,255,0.05)' }}>
-                <th style={{ padding:'10px 16px', textAlign:'left', fontSize:11, color:'#6a7a9a', fontWeight:600, width:80 }}>상태</th>
-                <th style={{ padding:'10px 8px', textAlign:'left', fontSize:11, color:'#6a7a9a', fontWeight:600 }}>제목</th>
-                <th style={{ padding:'10px 8px', textAlign:'center', fontSize:11, color:'#6a7a9a', fontWeight:600, width:70 }}>중요도</th>
-                <th style={{ padding:'10px 8px', textAlign:'center', fontSize:11, color:'#6a7a9a', fontWeight:600, width:70 }}>대상</th>
-                <th style={{ padding:'10px 8px', textAlign:'right', fontSize:11, color:'#6a7a9a', fontWeight:600, width:70 }}>조회</th>
-                <th style={{ padding:'10px 8px', textAlign:'left', fontSize:11, color:'#6a7a9a', fontWeight:600, width:140 }}>작성일</th>
-                <th style={{ padding:'10px 16px', textAlign:'right', fontSize:11, color:'#6a7a9a', fontWeight:600, width:160 }}>작업</th>
+              <tr style={{ background:'rgba(15,23,42,0.04)', borderBottom:'1px solid rgba(15,23,42,0.06)' }}>
+                <th style={{ padding:'10px 16px', textAlign:'left', fontSize:11, color:'var(--ad-muted)', fontWeight:600, width:80 }}>상태</th>
+                <th style={{ padding:'10px 8px', textAlign:'left', fontSize:11, color:'var(--ad-muted)', fontWeight:600 }}>제목</th>
+                <th style={{ padding:'10px 8px', textAlign:'center', fontSize:11, color:'var(--ad-muted)', fontWeight:600, width:70 }}>중요도</th>
+                <th style={{ padding:'10px 8px', textAlign:'center', fontSize:11, color:'var(--ad-muted)', fontWeight:600, width:70 }}>대상</th>
+                <th style={{ padding:'10px 8px', textAlign:'right', fontSize:11, color:'var(--ad-muted)', fontWeight:600, width:70 }}>조회</th>
+                <th style={{ padding:'10px 8px', textAlign:'left', fontSize:11, color:'var(--ad-muted)', fontWeight:600, width:140 }}>작성일</th>
+                <th style={{ padding:'10px 16px', textAlign:'right', fontSize:11, color:'var(--ad-muted)', fontWeight:600, width:160 }}>작업</th>
               </tr>
             </thead>
             <tbody>
@@ -477,7 +478,7 @@ export default function AdminNotices() {
                 const pm = PRIORITY_META[n.priority] || PRIORITY_META[0]
                 const sm = SCOPE_META[n.scope] || SCOPE_META.all
                 return (
-                  <tr key={n.id} style={{ borderBottom:'1px solid rgba(255,255,255,0.04)' }}>
+                  <tr key={n.id} style={{ borderBottom:'1px solid rgba(15,23,42,0.05)' }}>
                     <td style={{ padding:'10px 16px' }}>
                       {n.isActive ? (
                         <span style={{
@@ -494,7 +495,7 @@ export default function AdminNotices() {
                     <td style={{ padding:'10px 8px' }}>
                       <div style={{ display:'flex', alignItems:'center', gap:6 }}>
                         {n.isPinned && <Pin size={11} style={{ color:'#f59e0b', flexShrink:0 }}/>}
-                        <span style={{ fontSize:13, color:'#e2e8f4', fontWeight: n.isPinned ? 600 : 500 }}>
+                        <span style={{ fontSize:13, color:'var(--ad-text)', fontWeight: n.isPinned ? 600 : 500 }}>
                           {n.title}
                         </span>
                       </div>
@@ -517,7 +518,7 @@ export default function AdminNotices() {
                     <td style={{ padding:'10px 8px', textAlign:'right', fontSize:11, color:'#a0b0cc' }}>
                       {(n.viewCount || 0).toLocaleString()}
                     </td>
-                    <td style={{ padding:'10px 8px', fontSize:11, color:'#7a8aaa' }}>
+                    <td style={{ padding:'10px 8px', fontSize:11, color:'var(--ad-muted)' }}>
                       {fmtDate(n.createdAt)}
                     </td>
                     <td style={{ padding:'10px 16px', textAlign:'right' }}>
