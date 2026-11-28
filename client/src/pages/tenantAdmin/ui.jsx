@@ -158,3 +158,90 @@ export function Seg({ items, value, onChange }) {
     </div>
   )
 }
+
+export const Label = ({ children }) => <span style={{ fontSize: 12, color: T.text, fontWeight: 600 }}>{children}</span>
+
+// ── 표 ────────────────────────────────────────────────────────
+export function TableCard({ title, right, head, children, empty, footer }) {
+  return (
+    <div className="ta-grid" style={{ background: T.card, border: `1px solid ${T.line}`, borderRadius: T.radius, boxShadow: T.shadow, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+      {(title || right) && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '14px 16px' }}>
+          {title && <b style={{ fontSize: 15, color: T.text }}>{title}</b>}
+          <span style={{ flex: 1 }} />{right}
+        </div>
+      )}
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, fontFamily: T.font }}>
+          <thead>
+            <tr style={{ background: T.head }}>
+              {head.map((h, i) => <th key={i} style={{ height: 38, padding: '0 12px', textAlign: 'left', fontSize: 12, fontWeight: 500,
+                color: T.sub, whiteSpace: 'nowrap', borderBottom: `1px solid ${T.line}` }}>{h}</th>)}
+            </tr>
+          </thead>
+          <tbody>{children}</tbody>
+        </table>
+        {empty && <div style={{ padding: 32, textAlign: 'center', color: T.mute, fontSize: 13 }}>{empty}</div>}
+      </div>
+      {footer && <div style={{ padding: '10px 16px', borderTop: `1px solid ${T.lineSf}` }}>{footer}</div>}
+    </div>
+  )
+}
+export const td = { height: 40, padding: '6px 12px', borderBottom: `1px solid ${T.lineSf}`, color: T.text, verticalAlign: 'middle' }
+export const tdSub = { ...td, color: T.sub }
+
+export function Pager({ page, limit, total, onPage }) {
+  const last = Math.max(Math.ceil(total / limit), 1)
+  if (last <= 1) return null
+  return (
+    <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 10, fontSize: 12, color: T.sub }}>
+      <Btn sm disabled={page <= 1} onClick={() => onPage(page - 1)}>이전</Btn>
+      <span style={{ fontFamily: T.num }}>{page} / {last}</span>
+      <Btn sm disabled={page >= last} onClick={() => onPage(page + 1)}>다음</Btn>
+    </div>
+  )
+}
+
+export const Loading = () => <div style={{ color: T.mute, fontSize: 13, padding: 8 }}>불러오는 중…</div>
+
+// ── 팝업(목록 보기용) — 흰 카드 · 머리 줄 · ESC/배경 클릭 닫기 ─────────
+export function Modal({ title, sub, onClose, children, width = 640 }) {
+  useEffect(() => {
+    const h = (e) => { if (e.key === 'Escape') onClose() }
+    window.addEventListener('keydown', h)
+    return () => window.removeEventListener('keydown', h)
+  }, [onClose])
+  return (
+    <div onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
+      style={{ position: 'fixed', inset: 0, zIndex: 10000, background: 'rgba(15,23,42,.45)', display: 'flex',
+        alignItems: 'center', justifyContent: 'center', padding: 16, fontFamily: T.font }}>
+      <div style={{ width: '100%', maxWidth: width, maxHeight: '86vh', display: 'flex', flexDirection: 'column', background: T.card,
+        borderRadius: T.radius, border: `1px solid ${T.line}`, boxShadow: '0 20px 50px rgba(15,23,42,.18)', overflow: 'hidden' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '14px 18px', borderBottom: `1px solid ${T.lineSf}` }}>
+          <div style={{ minWidth: 0 }}>
+            <b style={{ fontSize: 15, color: T.text }}>{title}</b>
+            {sub && <div style={{ fontSize: 12, color: T.sub, marginTop: 2 }}>{sub}</div>}
+          </div>
+          <button onClick={onClose} aria-label="닫기" style={{ marginLeft: 'auto', background: 'none', border: 'none', cursor: 'pointer', color: T.sub }}>
+            <X size={18} />
+          </button>
+        </div>
+        <div style={{ overflowY: 'auto', padding: 16 }}>{children}</div>
+      </div>
+    </div>
+  )
+}
+
+// 숫자 뱃지(누르면 목록) — 0 이면 흐리게, 누를 수 없음
+export function CountBadge({ label, n, tone = 'b', onClick, title }) {
+  const [bg, fg] = T.tone[tone] || T.tone.b
+  const off = !n
+  return (
+    <button type="button" onClick={off ? undefined : onClick} disabled={off} title={title}
+      style={{ display: 'inline-flex', alignItems: 'center', gap: 4, height: 24, padding: '0 8px', borderRadius: 999,
+        border: `1px solid ${off ? T.line : bg}`, background: off ? '#fff' : bg, color: off ? T.mute : fg,
+        fontSize: 11, fontWeight: 600, cursor: off ? 'default' : 'pointer', fontFamily: T.font, whiteSpace: 'nowrap' }}>
+      {label} <span style={{ fontFamily: T.num }}>{n || 0}</span>
+    </button>
+  )
+}
