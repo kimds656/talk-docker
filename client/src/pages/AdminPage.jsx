@@ -209,7 +209,7 @@ export default function AdminPage() {
         </header>
 
         {/* 콘텐츠 스크롤 영역 */}
-        <main className="flex-1 overflow-y-auto p-6">
+        <main className="flex-1 overflow-y-auto p-6 ad-main">
           {page === 'dashboard'    && <AdminDashboard onNavigate={setPage} onOpenMonitor={() => setShowMonitor(true)} />}
           {page === 'tenants'      && <AdminTenants />}
           {page === 'users'        && <AdminUsers />}

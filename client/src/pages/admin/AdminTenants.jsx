@@ -505,7 +505,7 @@ export default function AdminTenants() {
       </div>
 
       {/* 테이블 */}
-      <div style={{ ...S.card, padding:0, overflow:'hidden' }}>
+      <div className="ad-grid" style={{ ...S.card, padding:0, overflow:'hidden' }}>
         <div style={{ overflowX:'auto' }}>
           <table style={{ width:'100%', borderCollapse:'collapse', fontSize:12 }}>
             <thead>

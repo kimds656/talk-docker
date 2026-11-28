@@ -31,6 +31,12 @@
 .ta-main > * { flex: 1 0 auto; }
 .ta-main > * > .ta-grid:last-child { flex: 1 0 auto; }
 
+/* 시스템 관리자(/talk/sysadmin) — 동일 기준: 목록 그리드(.ad-grid)를 화면 하단까지 채움.
+   그리드의 조상 div 를 세로 flex 로 이어 남는 높이를 전달한다(:has). 하단 여백은 main 의 p-6(24px)로 통일. */
+.ad-main { display: flex; flex-direction: column; }
+.ad-main > *, .ad-main div:has(.ad-grid) { display: flex; flex-direction: column; flex: 1 0 auto; }
+.ad-main .ad-grid { flex: 1 0 auto; }
+
 /* ═══════════════════════════════════════════════
    THEME: ERP 네이비 (default) — Asset-ERP 화면 매치
    사이드바: 짙은 차콜 네이비 (#272f3f)

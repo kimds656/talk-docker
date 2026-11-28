@@ -298,7 +298,7 @@ function OrgAddPanel({ onBadgeChange }) {
       ) : data.length === 0 ? (
         <EmptyMsg icon={<CheckCircle size={32} style={{ color:'#059669' }} />} msg="추가 신청 내역이 없습니다" />
       ) : (
-        <div style={{
+        <div className="ad-grid" style={{
           background:'rgba(15,23,42,0.03)',
           border:'1px solid rgba(15,23,42,0.08)', borderRadius:12, overflow:'hidden',
         }}>
@@ -463,32 +463,16 @@ export default function AdminApplications() {
       </div>
 
       {/* 탭 네비게이션 */}
-      <div style={{
-        display:'flex', gap:0, marginBottom:24,
-        borderBottom:'2px solid rgba(15,23,42,0.08)',
-      }}>
+      {/* 조회 그룹 — 알약 칩 (선택=파란 채움) */}
+      <div style={{ display:'flex', flexWrap:'wrap', gap:8, marginBottom:20 }}>
         {TABS.map(t => {
           const isActive = activeTab === t.key
-          const badge    = badges[t.key]
+          const badge    = badges[t.key] || 0
           return (
             <button key={t.key} onClick={() => setActiveTab(t.key)}
-              style={{
-                display:'flex', alignItems:'center', gap:7,
-                padding:'10px 20px', border:'none', background:'transparent', cursor:'pointer',
-                fontSize:13, fontWeight:600, whiteSpace:'nowrap',
-                color: isActive ? t.color : 'var(--ad-sub)',
-                borderBottom: isActive ? `2px solid ${t.color}` : '2px solid transparent',
-                marginBottom:-2, transition:'color .15s',
-              }}>
-              <t.icon size={13} />
-              {t.label}
-              {badge > 0 && (
-                <span style={{
-                  fontSize:10, fontWeight:700, padding:'1px 7px', borderRadius:10, lineHeight:'16px',
-                  background: isActive ? t.color : 'rgba(15,23,42,0.14)',
-                  color: isActive ? '#fff' : '#c8d0e0',
-                }}>{badge}</span>
-              )}
+              style={{ height:30, padding:'0 14px', borderRadius:20, cursor:'pointer', fontSize:12, whiteSpace:'nowrap', fontFamily:'inherit',
+                background: isActive ? '#1d4ed8' : '#fff', color: isActive ? '#fff' : '#111827', border: isActive ? '1px solid #1d4ed8' : '1px solid #d1d5db', fontWeight: isActive ? 600 : 400 }}>
+              {t.label} {badge}
             </button>
           )
         })}

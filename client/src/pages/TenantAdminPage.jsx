@@ -123,18 +123,14 @@ const STATUS_BANNERS = [
 function StatusBanners({ status, counts, onSelect }) {
   return (
     <>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
         {STATUS_BANNERS.map(b => {
-          const on = status === b.key, Icon = b.icon
+          const on = status === b.key
           return (
             <button key={b.key} type="button" onClick={() => onSelect(b.key)}
-              style={{ textAlign: 'left', cursor: 'pointer', padding: '10px 14px', borderRadius: 10, fontFamily: T.font,
-                background: b.c.bg, color: b.c.tx, border: on ? `2px solid ${b.c.on}` : `1px solid ${b.c.bd}`,
-                boxShadow: on ? `0 0 0 3px ${b.c.on}22` : 'none' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 500 }}><Icon size={15} />{b.label}</div>
-              <div style={{ fontSize: 22, fontWeight: 600, marginTop: 2, fontFamily: T.num }}>
-                {counts ? (counts[b.cnt] ?? 0).toLocaleString() : '–'}<span style={{ fontSize: 11, fontWeight: 400, marginLeft: 3 }}>명</span>
-              </div>
+              style={{ height: 30, padding: '0 14px', borderRadius: 20, cursor: 'pointer', fontSize: 12, whiteSpace: 'nowrap', fontFamily: T.font,
+                background: on ? '#1d4ed8' : '#fff', color: on ? '#fff' : '#111827', border: on ? '1px solid #1d4ed8' : '1px solid #d1d5db', fontWeight: on ? 600 : 400 }}>
+              {b.label} {counts ? (counts[b.cnt] ?? 0).toLocaleString() : '–'}
             </button>
           )
         })}

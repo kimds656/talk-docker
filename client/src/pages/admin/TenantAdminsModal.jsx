@@ -152,11 +152,11 @@ export default function TenantAdminsModal({ tenant, onClose, onChanged }) {
           <button onClick={onClose} style={{ background:'none', border:'none', cursor:'pointer', color:'var(--ad-sub)', padding:4 }}><X size={18} /></button>
         </div>
         {/* [NEW 2026-11-24] 탭 — 톡 담당자 / 협력사 · 사용 제한 */}
-        <div style={{ display:'flex', gap:4, padding:'0 22px', borderBottom:'0.5px solid rgba(15,23,42,0.10)' }}>
+        <div style={{ display:'flex', flexWrap:'wrap', gap:8, padding:'10px 22px', borderBottom:'0.5px solid rgba(15,23,42,0.10)' }}>
           {[['admins', '톡 담당자'], ['partners', '협력사 · 사용 제한']].map(([k, l]) => (
             <button key={k} onClick={() => setTab(k)}
-              style={{ padding:'10px 12px', fontSize:12, fontWeight:600, cursor:'pointer', fontFamily:'inherit', background:'none', border:'none',
-                borderBottom:`2px solid ${tab === k ? '#2563eb' : 'transparent'}`, color: tab === k ? '#3b82f6' : 'var(--ad-muted)' }}>{l}</button>
+              style={{ height:30, padding:'0 14px', borderRadius:20, cursor:'pointer', fontSize:12, whiteSpace:'nowrap', fontFamily:'inherit',
+                background: tab === k ? '#1d4ed8' : '#fff', color: tab === k ? '#fff' : '#111827', border: tab === k ? '1px solid #1d4ed8' : '1px solid #d1d5db', fontWeight: tab === k ? 600 : 400 }}>{l}</button>
           ))}
         </div>
 

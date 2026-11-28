@@ -433,15 +433,18 @@ export default function AdminMonitor() {
   const warnCount     = errorLogs.filter(e => e.status==='warning').length
   const totalErrUsers = syncLogs.reduce((acc, l) => acc + (l.error_user_count || 0), 0)
 
-  const TAB_BTN = (id, label, badge) => (
-    <button key={id} onClick={() => setTab(id)}
-      style={{ padding:'9px 16px', fontSize:12, fontWeight: tab===id ? 600 : 500,
-        color: tab===id ? '#2563eb' : 'var(--ad-sub)',
-        borderBottom: tab===id ? '2px solid #2563eb' : '2px solid transparent',
-        background:'none', border:'none', cursor:'pointer', display:'flex', alignItems:'center', gap:5 }}>
-      {label}{badge}
-    </button>
-  )
+  // 조회 그룹 — 알약 칩 (badge 는 오류 건수 등 빨간 뱃지)
+  const TAB_BTN = (id, label, badge) => {
+    const on = tab === id
+    return (
+      <button key={id} onClick={() => setTab(id)}
+        style={{ height:30, padding:'0 14px', borderRadius:20, cursor:'pointer', fontSize:12, whiteSpace:'nowrap', fontFamily:'inherit',
+          display:'flex', alignItems:'center', gap:6,
+          background: on ? '#1d4ed8' : '#fff', color: on ? '#fff' : '#111827', border: on ? '1px solid #1d4ed8' : '1px solid #d1d5db', fontWeight: on ? 600 : 400 }}>
+        {label}{badge}
+      </button>
+    )
+  }
 
   return (
     <div style={{ display:'flex', flexDirection:'column', gap:12 }}>
@@ -485,7 +488,7 @@ export default function AdminMonitor() {
         <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center',
           borderBottom:'0.5px solid rgba(15,23,42,0.10)',
           background:'rgba(15,23,42,0.03)', padding:'0 8px' }}>
-          <div style={{ display:'flex' }}>
+          <div style={{ display:'flex', flexWrap:'wrap', gap:8, padding:'8px 0' }}>
             {TAB_BTN('sync', 'ERP 동기화 로그',
               totalErrUsers > 0 &&
               <span style={{ fontSize:9, padding:'1px 5px', borderRadius:8,

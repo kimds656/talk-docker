@@ -630,36 +630,39 @@ export default function AdminUsers() {
           <option value="">전체 회원사</option>
           {tenants.map(t => <option key={t.id} value={t.id}>{t.tenant_name}</option>)}
         </select>
-        <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} style={SEL}>
-          <option value="">전체 상태</option>
-          <option value="pending">승인 대기</option>
-          <option value="locked">잠금 계정</option>
-          <option value="inactive">비활성(퇴사)</option>
-          <option value="withdrawal">탈퇴 신청</option>
-        </select>
-        <select value={memberTypeFilter} onChange={e => setMemberTypeFilter(e.target.value)} style={SEL}>
-          <option value="">전체 회원구분</option>
-          <option value="0">시스템</option>
-          <option value="1">ERP회원사</option>
-          <option value="2">파트너</option>
-          <option value="9">1회성</option>
-        </select>
-        <select value={externalFilter} onChange={e => setExternalFilter(e.target.value)} style={SEL}>
-          <option value="">외부공개 전체</option>
-          <option value="true">공개</option>
-          <option value="false">비공개</option>
-        </select>
-        <select value={notifyFilter} onChange={e => setNotifyFilter(e.target.value)} style={SEL}>
-          <option value="">알림발신자 전체</option>
-          <option value="true">발신자</option>
-          <option value="false">일반</option>
-        </select>
+        {/* 조회 그룹은 알림 배너 형태 칩 (아래 BannerFilters 참고) */}
         <button onClick={() => setCreateOpen(true)}
           style={{ display:'flex', alignItems:'center', gap:6, padding:'8px 14px',
             background:'#2563eb', color:'#fff', border:'none', borderRadius:8,
             fontSize:12, fontWeight:600, cursor:'pointer', whiteSpace:'nowrap' }}>
           <UserPlus size={13} /> 회원 등록
         </button>
+      </div>
+
+      {/* 조회 그룹 — 알림 배너 형태 (클릭하면 해당 조건으로 조회, 다시 누르면 해제) */}
+      <div style={{ display:'flex', flexWrap:'wrap', gap:14 }}>
+        {[
+          { label:'상태',        value:statusFilter,     set:setStatusFilter,     opts:[['pending','승인 대기','#d97706'],['locked','잠금 계정','#dc2626'],['inactive','비활성(퇴사)','#4b5563'],['withdrawal','탈퇴 신청','#dc2626']] },
+          { label:'회원구분',    value:memberTypeFilter, set:setMemberTypeFilter, opts:[['0','시스템','#4b5563'],['1','ERP회원사','#2563eb'],['2','파트너','#7c3aed'],['9','1회성','#ea580c']] },
+          { label:'외부공개',    value:externalFilter,   set:setExternalFilter,   opts:[['true','공개','#059669'],['false','비공개','#4b5563']] },
+          { label:'알림발신자',  value:notifyFilter,     set:setNotifyFilter,     opts:[['true','발신자','#2563eb'],['false','일반','#4b5563']] },
+        ].map(g => (
+          <div key={g.label} style={{ display:'flex', alignItems:'center', gap:6, flexWrap:'wrap' }}>
+            <span style={{ fontSize:11, fontWeight:600, color:'var(--ad-sub)' }}>{g.label}</span>
+            {g.opts.map(([v, l, c]) => {
+              const on = g.value === v
+              return (
+                <button key={v} onClick={() => g.set(on ? '' : v)}
+                  style={{ height:28, padding:'0 12px', borderRadius:20, fontSize:12, cursor:'pointer', fontFamily:'inherit', whiteSpace:'nowrap',
+                    background: on ? '#1d4ed8' : '#fff', color: on ? '#fff' : '#111827', border: on ? '1px solid #1d4ed8' : '1px solid #d1d5db', fontWeight: on ? 600 : 400 }}>{l}</button>
+              )
+            })}
+          </div>
+        ))}
+        {(statusFilter || memberTypeFilter || externalFilter || notifyFilter) && (
+          <button onClick={() => { setStatusFilter(''); setMemberTypeFilter(''); setExternalFilter(''); setNotifyFilter('') }}
+            style={{ fontSize:11, color:'var(--ad-sub)', background:'none', border:'none', cursor:'pointer', textDecoration:'underline' }}>조건 해제</button>
+        )}
       </div>
 
       {/* 통계 */}
@@ -673,7 +676,7 @@ export default function AdminUsers() {
       </div>
 
       {/* 테이블 — 조회 전용 (행 클릭 → 상세) */}
-      <div style={{ background:'var(--ad-card)', border:'0.5px solid rgba(15,23,42,0.10)', borderRadius:10, overflow:'hidden' }}>
+      <div className="ad-grid" style={{ background:'var(--ad-card)', border:'0.5px solid rgba(15,23,42,0.10)', borderRadius:10, overflow:'hidden' }}>
         <div style={{ overflowX:'auto' }}>
           <table style={{ width:'100%', borderCollapse:'collapse', minWidth:900 }}>
             <thead>
