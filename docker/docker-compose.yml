@@ -172,7 +172,7 @@ services:
       APP_LATEST_BUILD_ANDROID: ${APP_LATEST_BUILD_ANDROID:-0}
       APP_MIN_BUILD_IOS:        ${APP_MIN_BUILD_IOS:-0}
       APP_LATEST_BUILD_IOS:     ${APP_LATEST_BUILD_IOS:-0}
-      APP_LATEST_VERSION:       ${APP_LATEST_VERSION:-1.0.0}
+      APP_LATEST_VERSION:       ${APP_LATEST_VERSION:-1.0.4}
 
     volumes:
       - ../server/uploads:/app/uploads

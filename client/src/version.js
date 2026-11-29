@@ -10,8 +10,8 @@
 //   import { APP_VERSION_FULL } from '../../version'
 //   <span>v{APP_VERSION_FULL}</span>   // → v1.0.0+95
 
-export const APP_VERSION = '1.0.1'   // 시맨틱 버전 (major.minor.patch)
-export const APP_BUILD   = '236'      // 빌드 번호 — 배포마다 증가
+export const APP_VERSION = '1.0.4'   // 시맨틱 버전 (major.minor.patch)
+export const APP_BUILD   = '237'      // 빌드 번호 — 배포마다 증가
 
 // 표시용 전체 버전 문자열 (예: "1.0.0+95")
 export const APP_VERSION_FULL = `${APP_VERSION}+${APP_BUILD}`
