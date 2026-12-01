@@ -12,6 +12,8 @@ import { X } from 'lucide-react'
 import useStore from '../../store/useStore'
 import InviteBanner from './InviteBanner'
 import CallRecordBubble from './CallRecordBubble'
+import FileOpenLinks from './FileOpenLinks'   // [NEW 2026-12-01] 첨부파일 열기
+import { isDesktopFiles, desktopDownload, toastOpenError } from '../../utils/fileOpen'
 import InviteCard from './InviteCard'
 // [FIX 2026-05-08 v6] 멤버용 채팅방 URL 모달
 import RoomUrlModal from '../modals/RoomUrlModal'
@@ -6227,6 +6229,8 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
                             fontSize:10, marginTop:2,
                             color: 'var(--text-3)',
                           }}>{fmtSize(msg.fileSize)}</div>
+                          {/* [NEW 2026-12-01] 열기 — 데스크톱 앱: 파일 열기·폴더 열기 / 브라우저: 새 탭·Office */}
+                          <FileOpenLinks msg={msg} href={fileHref} />
                           {msg.caption && (
                             <div style={{
                               fontSize:11, marginTop:4, paddingTop:4,
@@ -6240,7 +6244,14 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
                       {/* [NEW 2026-04-26] 다운로드 오버레이 — 파일 풍선 우측 상단 항상 표시 */}
                       {fileHref && (
                         <a href={fileHref} download={msg.fileName} target="_blank" rel="noreferrer" title="다운로드"
-                          onClick={e => e.stopPropagation()}
+                          onClick={e => {
+                            e.stopPropagation()
+                            // [NEW 2026-12-01] 데스크톱 앱 — 앱이 받아 저장해야 '파일 열기 · 폴더 열기' 가능
+                            if (isDesktopFiles() && msg.id) {
+                              e.preventDefault()
+                              desktopDownload(msg.id, fileHref, msg.fileName).then(ok => { if (!ok) toastOpenError({ error: 'download' }) })
+                            }
+                          }}
                           style={{ position:'absolute', top:6, right:6,
                             width:24, height:24, borderRadius:'50%',
                             background:'#e5e7eb',

@@ -15,6 +15,8 @@ import { ko } from 'date-fns/locale'
 import useStore from '../../store/useStore'
 import http from '../../api'
 import Avatar from '../ui/Avatar'
+import FileOpenLinks from './FileOpenLinks'   // [NEW 2026-12-01] 첨부파일 열기
+import { isDesktopFiles, desktopDownload, toastOpenError } from '../../utils/fileOpen'
 import ReactionPicker, { QUICK_REACTIONS } from '../ui/ReactionPicker'
 import PartnerBadge, { getUserBadgeVariant } from '../ui/PartnerBadge'
 
@@ -452,6 +454,13 @@ function Message({
                   </div>
                 )}
                 <a href={msg.fileUrl} target="_blank" rel="noreferrer" className="at-fbub"
+                  onClick={e => {
+                    // [NEW 2026-12-01] 데스크톱 앱 — 앱이 받아 저장 ('파일 열기 · 폴더 열기' 가능)
+                    if (isDesktopFiles() && msg.id) {
+                      e.preventDefault()
+                      desktopDownload(msg.id, msg.fileUrl, msg.fileName).then(ok => { if (!ok) toastOpenError({ error: 'download' }) })
+                    }
+                  }}
                   style={isMine ? {
                     background: 'var(--bg-surface)',
                     borderRadius: msg.replyTo ? '0 0 14px 14px' : '10px 3px 10px 10px',
@@ -496,6 +505,7 @@ function Message({
                   }}>
                     {fmtSize(msg.fileSize || 0)}
                   </div>
+                  <FileOpenLinks msg={msg} href={msg.fileUrl} />
                 </div>
               </a>
               </div>
