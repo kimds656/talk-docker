@@ -163,19 +163,18 @@ function Notice({ text, children }) {
   )
 }
 
-export default function FilePreviewModal({ url, name, size, onClose }) {
+
+/** 미리보기 본문 — 미리보기 창과 대화창 첨부 파일함 미리보기(ChatFloatingWindow RoomDrawer)가 함께 쓴다
+ *  [NEW 2026-12-02] 파일함은 이전 · 다음 · 머리를 그대로 두고 본문만 이것으로 바꾼다. */
+export function PreviewBody({ url, name, size }) {
   const ext = extOf(name)
   const kind = previewKind(name)
-  const [st, setSt] = useState({ loading: kind === 'office' || kind === 'pdf' || kind === 'text' })
+  const fetches = kind === 'office' || kind === 'pdf' || kind === 'text'
+  const [st, setSt] = useState({ loading: fetches })
 
   useEffect(() => {
-    const h = (e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose() } }
-    window.addEventListener('keydown', h, true)
-    return () => window.removeEventListener('keydown', h, true)
-  }, [onClose])
-
-  useEffect(() => {
-    if (!(kind === 'office' || kind === 'pdf' || kind === 'text')) return
+    setSt({ loading: fetches })
+    if (!fetches) return
     if (kind === 'office' && size > MAX_PARSE) { setSt({ error: 'big' }); return }
     let alive = true, objUrl = null
     ;(async () => {
@@ -201,15 +200,8 @@ export default function FilePreviewModal({ url, name, size, onClose }) {
       }
     })()
     return () => { alive = false; if (objUrl) URL.revokeObjectURL(objUrl) }
-  }, [url, name, size, kind, ext])
+  }, [url, name, size, kind, ext, fetches])
 
-  const officeHref = OFFICE_SCHEME[ext] && !isMobileUA()
-    ? (() => { try { return `${OFFICE_SCHEME[ext]}:ofv|u|${new URL(url, window.location.href).href}` } catch { return null } })()
-    : null
-  const openOffice = () => {
-    const a = document.createElement('a'); a.href = officeHref; a.rel = 'noreferrer'
-    document.body.appendChild(a); a.click(); a.remove()
-  }
   const dlBtn = (
     <a href={url} download={name} style={{ ...ovBtn, background: 'var(--accent, #2563eb)', borderRadius: 8, padding: '0 14px', height: 34 }}>다운로드</a>
   )
@@ -222,7 +214,7 @@ export default function FilePreviewModal({ url, name, size, onClose }) {
   else if (st.error || kind === 'none' || kind == null) {
     const text = st.error === 'big' ? `파일이 커서(${fmtSize(size)}) 미리볼 수 없습니다.\n내려받아 확인하세요.`
       : st.error === 'read' ? '이 파일은 미리볼 수 없습니다.\n내려받아 확인하세요.'
-      : `.${ext} 형식은 미리보기를 지원하지 않습니다.\n내려받아 확인하세요.`
+      : `${ext ? `.${ext} ` : ''}형식은 미리보기를 지원하지 않습니다.\n내려받아 확인하세요.`
     body = <Notice text={text}>{dlBtn}</Notice>
   }
   else if (st.pdf) body = <iframe src={st.pdf} title={name} style={{ width: '100%', height: '100%', border: 'none', borderRadius: 8, background: '#fff' }} />
@@ -232,6 +224,38 @@ export default function FilePreviewModal({ url, name, size, onClose }) {
   else if (st.model?.kind === 'slides') body = <SlidesView model={st.model} />
 
   const fill = st.pdf || st.text != null || st.model
+  return (
+    // 빈 곳을 누르면 바깥(덮개)으로 올려 보내 창이 닫히게, 내용을 누르면 멈춘다
+    <div onClick={e => { if (e.target !== e.currentTarget) e.stopPropagation() }}
+      style={fill ? { width: '100%', height: '100%', maxWidth: st.model?.kind === 'sheets' || st.pdf ? 'none' : 980 } : { width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      {body}
+    </div>
+  )
+}
+
+/** PC 의 Office 에서 열기 링크(편집용) — 없으면 null */
+export function officeOpenHref(url, name) {
+  const scheme = OFFICE_SCHEME[extOf(name)]
+  if (!scheme || isMobileUA()) return null
+  try { return `${scheme}:ofv|u|${new URL(url, window.location.href).href}` } catch { return null }
+}
+export function openOfficeHref(href) {
+  if (!href) return
+  const a = document.createElement('a'); a.href = href; a.rel = 'noreferrer'
+  document.body.appendChild(a); a.click(); a.remove()
+}
+
+export default function FilePreviewModal({ url, name, size, onClose }) {
+  const ext = extOf(name)
+  const kind = previewKind(name)
+
+  useEffect(() => {
+    const h = (e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose() } }
+    window.addEventListener('keydown', h, true)
+    return () => window.removeEventListener('keydown', h, true)
+  }, [onClose])
+
+  const officeHref = officeOpenHref(url, name)
   return createPortal(
     // React 이벤트는 포털을 지나 부모(파일 말풍선 <a>)로 올라가므로 여기서 끊는다
     <div onClick={e => { e.stopPropagation(); onClose() }} onMouseDown={e => e.stopPropagation()}
@@ -245,7 +269,7 @@ export default function FilePreviewModal({ url, name, size, onClose }) {
           </div>
         </div>
         {officeHref && (
-          <button onClick={openOffice} style={ovBtn} title="PC 의 Office 에서 엽니다(편집할 때 — Office 보안 경고가 뜰 수 있습니다)">Office 에서 열기</button>
+          <button onClick={() => openOfficeHref(officeHref)} style={ovBtn} title="PC 의 Office 에서 엽니다(편집할 때 — Office 보안 경고가 뜰 수 있습니다)">Office 에서 열기</button>
         )}
         <a href={url} download={name} title="다운로드" aria-label="다운로드" style={ovBtn}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
@@ -259,10 +283,7 @@ export default function FilePreviewModal({ url, name, size, onClose }) {
         </button>
       </div>
       <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-        <div onClick={e => { if (e.target !== e.currentTarget) e.stopPropagation() }}
-          style={fill ? { width: '100%', height: '100%', maxWidth: st.model?.kind === 'sheets' || st.pdf ? 'none' : 980 } : { width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          {body}
-        </div>
+        <PreviewBody url={url} name={name} size={size} />
       </div>
     </div>,
     document.body,

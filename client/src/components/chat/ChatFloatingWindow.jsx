@@ -13,6 +13,7 @@ import useStore from '../../store/useStore'
 import InviteBanner from './InviteBanner'
 import CallRecordBubble from './CallRecordBubble'
 import FileOpenLinks from './FileOpenLinks'   // [NEW 2026-12-01] 첨부파일 열기
+import { PreviewBody, previewKind, officeOpenHref, openOfficeHref } from './FilePreviewModal'   // [NEW 2026-12-02] 첨부 파일함 미리보기
 import { isDesktopFiles, desktopDownload, toastOpenError } from '../../utils/fileOpen'
 import InviteCard from './InviteCard'
 // [FIX 2026-05-08 v6] 멤버용 채팅방 URL 모달
@@ -8459,6 +8460,14 @@ function RoomDrawer({ roomId, roomName, initialTab = 'media', onClose, inline = 
             {preview.file?.fileSize ? ` · ${fmtSize(preview.file.fileSize)}` : ''}
           </div>
         </div>
+        {/* [CHANGE 2026-12-02] Office 문서는 '새 창'(= 내려받기 → 보안 경고) 대신 'Office 에서 열기'(편집용, PC 만) */}
+        {officeOpenHref(preview.url, preview.name) ? (
+          <button onClick={e => { e.stopPropagation(); openOfficeHref(officeOpenHref(preview.url, preview.name)) }}
+            title="PC 의 Office 에서 엽니다(편집할 때 — Office 보안 경고가 뜰 수 있습니다)"
+            style={{ ...ovBtn, width:'auto', padding:'0 12px', fontSize:12.5, fontFamily:'inherit', whiteSpace:'nowrap', marginRight:8 }}>
+            Office 에서 열기
+          </button>
+        ) : (
         <button onClick={e => { e.stopPropagation(); openExternalUrl(preview.url) }}
           title="새 창으로 열기" aria-label="새 창으로 열기" style={{ ...ovBtn, marginRight:8 }}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none"
@@ -8467,6 +8476,7 @@ function RoomDrawer({ roomId, roomName, initialTab = 'media', onClose, inline = 
             <path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/>
           </svg>
         </button>
+        )}
         <a href={preview.url} download={preview.name} target="_blank" rel="noreferrer"
           onClick={e => e.stopPropagation()} title="다운로드" aria-label="다운로드"
           style={{ ...ovBtn, marginRight:8 }}>
@@ -8496,6 +8506,10 @@ function RoomDrawer({ roomId, roomName, initialTab = 'media', onClose, inline = 
         ) : preview.isImage ? (
           <img src={preview.url} alt={preview.name} onClick={e => e.stopPropagation()}
             style={{ maxWidth:'100%', maxHeight:'100%', objectFit:'contain', cursor:'zoom-out' }}/>
+        ) : previewKind(preview.name) ? (
+          /* [CHANGE 2026-12-02] PDF · 글 · 엑셀 · 워드 · 파워포인트 · 한글(hwpx) — 대화창 '열기' 와 같은 미리보기.
+             내려받지 않으므로 Office '제한된 보기 · 콘텐츠 사용' 경고가 없다(FilePreviewModal 머리 참고) */
+          <PreviewBody key={preview.url} url={preview.url} name={preview.name} size={preview.file?.fileSize} />
         ) : preview.inline ? (
           <iframe src={preview.url} title={preview.name} onClick={e => e.stopPropagation()}
             style={{ width:'100%', height:'100%', minHeight:'60vh', border:'none',
