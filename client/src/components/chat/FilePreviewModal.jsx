@@ -1,0 +1,270 @@
+// 경로: client/src/components/chat/FilePreviewModal.jsx
+// 기능: 대화방 첨부 '열기' — 브라우저 안 미리보기 창  [NEW 2026-12-02]
+//   내려받지 않고 화면 안에서 보여 준다 → Office '제한된 보기 · 콘텐츠 사용' 경고가 생기지 않는다
+//   (내려받은 파일에 붙는 「인터넷에서 온 파일」 표시 때문 — utils/officePreview.js 머리 참고).
+//   그림 · 동영상 · 소리 · PDF · 글 → 그대로 / 엑셀(xlsx · csv) · 워드(docx) · 파워포인트(pptx) · 한글(hwpx) → 내용
+//   그 밖(xls · doc · ppt · hwp 등 옛 형식) → 미리보기 불가 안내 + 다운로드(+ PC 의 Office 에서 열기)
+//   [경고] 닫기 단추 · Esc 를 없애지 말 것 — 화면을 덮는 창의 유일한 탈출구다.
+import { useEffect, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { parseOffice, decodeText, DOC_PREVIEW_EXT, canDecompress } from '../../utils/officePreview'
+
+const extOf = (name) => (String(name || '').split('.').pop() || '').toLowerCase()
+const IMG = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'])
+const VID = new Set(['mp4', 'webm', 'mov', 'm4v'])
+const AUD = new Set(['mp3', 'wav', 'm4a', 'ogg'])
+const TXT = new Set(['txt', 'log', 'md', 'json', 'xml'])
+const OFFICE_SCHEME = {
+  xls: 'ms-excel', xlsx: 'ms-excel', xlsm: 'ms-excel', xlsb: 'ms-excel', csv: 'ms-excel',
+  doc: 'ms-word', docx: 'ms-word', rtf: 'ms-word',
+  ppt: 'ms-powerpoint', pptx: 'ms-powerpoint', pps: 'ms-powerpoint', ppsx: 'ms-powerpoint',
+}
+const MAX_PARSE = 30 * 1024 * 1024   // 이보다 큰 문서는 브라우저에서 읽지 않는다(멈춤 방지)
+const isMobileUA = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '')
+
+/** 이 파일을 미리보기 창으로 열 수 있나 — FileOpenLinks 가 '열기' 표시 여부에 쓴다 */
+export function previewKind(fileName) {
+  const ext = extOf(fileName)
+  if (IMG.has(ext)) return 'image'
+  if (VID.has(ext)) return 'video'
+  if (AUD.has(ext)) return 'audio'
+  if (ext === 'pdf') return 'pdf'
+  if (TXT.has(ext)) return 'text'
+  if (DOC_PREVIEW_EXT.has(ext) && canDecompress()) return 'office'
+  if (OFFICE_SCHEME[ext] || ext === 'hwp') return 'none'   // 창은 열되 안내 + 다운로드
+  return null
+}
+
+const fmtSize = b => { if (!b) return ''; if (b < 1048576) return `${Math.max(0.1, b / 1024).toFixed(1)}KB`; return `${(b / 1048576).toFixed(1)}MB` }
+const colName = (i) => { let s = ''; i += 1; while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26) } return s }
+
+const ovBtn = {
+  height: 36, minWidth: 36, borderRadius: 18, border: 'none', flexShrink: 0, padding: '0 10px',
+  background: 'rgba(255,255,255,0.15)', color: '#fff', cursor: 'pointer', fontFamily: 'inherit', fontSize: 12.5,
+  textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, whiteSpace: 'nowrap',
+}
+const paper = {
+  background: '#fff', color: '#1f2937', borderRadius: 8, width: '100%', height: '100%',
+  overflow: 'auto', boxShadow: '0 4px 24px rgba(0,0,0,.3)',
+}
+const cellBase = {
+  border: '1px solid #e5e7eb', padding: '3px 6px', fontSize: 12, whiteSpace: 'pre-wrap',
+  verticalAlign: 'top', maxWidth: 360, minWidth: 40, wordBreak: 'break-word',
+}
+
+function SheetView({ sheet }) {
+  // 병합: 왼쪽 위 칸에 span, 나머지는 그리지 않음
+  const { span, covered } = useMemo(() => {
+    const span = new Map(), covered = new Set()
+    for (const m of sheet.merges) {
+      span.set(`${m.r},${m.c}`, m)
+      for (let r = m.r; r < m.r + m.rs; r++) for (let c = m.c; c < m.c + m.cs; c++) if (r !== m.r || c !== m.c) covered.add(`${r},${c}`)
+    }
+    return { span, covered }
+  }, [sheet])
+  const nRows = Math.max(sheet.rows.length, ...sheet.merges.map(m => m.r + m.rs), 0)
+  const cols = Math.max(sheet.cols, 1)
+  if (!nRows) return <div style={{ padding: 24, color: '#6b7280', fontSize: 13 }}>빈 시트입니다.</div>
+  const head = { ...cellBase, background: '#f3f4f6', color: '#6b7280', textAlign: 'center', fontSize: 11, position: 'sticky', top: 0, zIndex: 1 }
+  const rowHead = { ...cellBase, background: '#f3f4f6', color: '#6b7280', textAlign: 'right', fontSize: 11, position: 'sticky', left: 0, minWidth: 34 }
+  return (
+    <table style={{ borderCollapse: 'collapse', fontFamily: 'inherit' }}>
+      <thead>
+        <tr>
+          <th style={{ ...head, left: 0, zIndex: 2 }} />
+          {Array.from({ length: cols }, (_, c) => <th key={c} style={head}>{colName(c)}</th>)}
+        </tr>
+      </thead>
+      <tbody>
+        {Array.from({ length: nRows }, (_, r) => (
+          <tr key={r}>
+            <th style={rowHead}>{r + 1}</th>
+            {Array.from({ length: cols }, (_, c) => {
+              const k = `${r},${c}`
+              if (covered.has(k)) return null
+              const m = span.get(k)
+              const v = sheet.rows[r]?.[c] ?? ''
+              const num = /^[-+]?[\d,]+(\.\d+)?%?$/.test(v)
+              // 엑셀처럼 줄바꿈 없이(칸 안 줄바꿈만) — 긴 글은 말줄임, 전체는 마우스를 올리면
+              return <td key={c} rowSpan={m?.rs} colSpan={m?.cs} title={v.length > 30 ? v : undefined}
+                style={{ ...cellBase, whiteSpace: 'pre', overflow: 'hidden', textOverflow: 'ellipsis', textAlign: num ? 'right' : m ? 'center' : 'left' }}>{v}</td>
+            })}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+function SheetsView({ model }) {
+  const [i, setI] = useState(0)
+  const sheet = model.sheets[i]
+  if (!sheet) return <Notice text="표시할 시트가 없습니다." />
+  return (
+    <div style={{ ...paper, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      <div style={{ flex: 1, overflow: 'auto', minHeight: 0 }}><SheetView sheet={sheet} /></div>
+      {(model.sheets.length > 1 || sheet.truncated) && (
+        <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 2, borderTop: '1px solid #e5e7eb', background: '#f9fafb', padding: '0 6px', overflowX: 'auto' }}>
+          {model.sheets.map((s, k) => (
+            <button key={k} onClick={() => setI(k)} style={{
+              border: 'none', background: k === i ? '#fff' : 'none', fontFamily: 'inherit', fontSize: 12, cursor: 'pointer',
+              padding: '7px 12px', whiteSpace: 'nowrap', color: k === i ? '#217346' : '#4b5563', fontWeight: k === i ? 700 : 500,
+              borderBottom: k === i ? '2px solid #217346' : '2px solid transparent',
+            }}>{s.name}</button>
+          ))}
+          {sheet.truncated && <span style={{ marginLeft: 'auto', fontSize: 11, color: '#9ca3af', whiteSpace: 'nowrap', padding: '0 6px' }}>앞부분만 표시 — 전체는 다운로드</span>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function DocView({ model }) {
+  return (
+    <div style={paper}>
+      <div style={{ maxWidth: 820, margin: '0 auto', padding: '36px 44px', fontSize: 13.5, lineHeight: 1.7 }}>
+        {model.blocks.map((b, k) => b.type === 'p' ? (
+          <p key={k} style={{ margin: '0 0 6px', whiteSpace: 'pre-wrap', minHeight: '1em', fontWeight: b.heading ? 700 : 400, fontSize: b.heading ? 16 : undefined }}>{b.text}</p>
+        ) : (
+          <table key={k} style={{ borderCollapse: 'collapse', margin: '8px 0 12px', width: '100%' }}>
+            <tbody>{b.rows.map((row, r) => <tr key={r}>{row.map((c, ci) => <td key={ci} style={{ ...cellBase, fontSize: 12.5, maxWidth: 'none' }}>{c}</td>)}</tr>)}</tbody>
+          </table>
+        ))}
+        {!model.blocks.some(b => b.type === 'table' || b.text.trim()) && <div style={{ color: '#6b7280' }}>글자가 없는 문서입니다.</div>}
+      </div>
+    </div>
+  )
+}
+
+function SlidesView({ model }) {
+  return (
+    <div style={{ ...paper, background: '#f3f4f6' }}>
+      <div style={{ maxWidth: 820, margin: '0 auto', padding: 24, display: 'flex', flexDirection: 'column', gap: 14 }}>
+        {model.slides.map((lines, k) => (
+          <div key={k} style={{ background: '#fff', borderRadius: 8, boxShadow: '0 1px 4px rgba(0,0,0,.12)', padding: '18px 24px', aspectRatio: '16 / 9', overflow: 'auto' }}>
+            <div style={{ fontSize: 11, color: '#D04423', fontWeight: 700, marginBottom: 10 }}>슬라이드 {k + 1}</div>
+            {lines.length ? lines.map((t, i) => (
+              <div key={i} style={{ fontSize: i === 0 ? 17 : 13.5, fontWeight: i === 0 ? 700 : 400, marginBottom: 6, whiteSpace: 'pre-wrap' }}>{t}</div>
+            )) : <div style={{ fontSize: 12.5, color: '#9ca3af' }}>(글자 없음)</div>}
+          </div>
+        ))}
+        {!model.slides.length && <div style={{ color: '#6b7280', fontSize: 13 }}>슬라이드가 없습니다.</div>}
+      </div>
+    </div>
+  )
+}
+
+function Notice({ text, children }) {
+  return (
+    <div style={{ background: 'rgba(255,255,255,0.08)', borderRadius: 14, padding: '28px 26px', textAlign: 'center', color: '#fff', maxWidth: 360 }}>
+      <div style={{ fontSize: 13, lineHeight: 1.7, whiteSpace: 'pre-line' }}>{text}</div>
+      {children && <div style={{ display: 'flex', gap: 8, justifyContent: 'center', marginTop: 16 }}>{children}</div>}
+    </div>
+  )
+}
+
+export default function FilePreviewModal({ url, name, size, onClose }) {
+  const ext = extOf(name)
+  const kind = previewKind(name)
+  const [st, setSt] = useState({ loading: kind === 'office' || kind === 'pdf' || kind === 'text' })
+
+  useEffect(() => {
+    const h = (e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose() } }
+    window.addEventListener('keydown', h, true)
+    return () => window.removeEventListener('keydown', h, true)
+  }, [onClose])
+
+  useEffect(() => {
+    if (!(kind === 'office' || kind === 'pdf' || kind === 'text')) return
+    if (kind === 'office' && size > MAX_PARSE) { setSt({ error: 'big' }); return }
+    let alive = true, objUrl = null
+    ;(async () => {
+      try {
+        const res = await fetch(url, { credentials: 'include' })
+        if (!res.ok) throw new Error(`http ${res.status}`)
+        const buf = await res.arrayBuffer()
+        if (!alive) return
+        if (kind === 'pdf') {
+          // 서버 응답 형식과 무관하게 PDF 로 보이게 — 내려받기로 넘어가지 않는다
+          objUrl = URL.createObjectURL(new Blob([buf], { type: 'application/pdf' }))
+          setSt({ pdf: objUrl })
+        } else if (kind === 'text') {
+          setSt({ text: decodeText(new Uint8Array(buf)).slice(0, 2_000_000) })
+        } else {
+          if (buf.byteLength > MAX_PARSE) { setSt({ error: 'big' }); return }
+          const model = await parseOffice(ext, buf)
+          if (alive) setSt({ model })
+        }
+      } catch (e) {
+        console.warn('[preview] 미리보기 실패', name, e)
+        if (alive) setSt({ error: 'read' })
+      }
+    })()
+    return () => { alive = false; if (objUrl) URL.revokeObjectURL(objUrl) }
+  }, [url, name, size, kind, ext])
+
+  const officeHref = OFFICE_SCHEME[ext] && !isMobileUA()
+    ? (() => { try { return `${OFFICE_SCHEME[ext]}:ofv|u|${new URL(url, window.location.href).href}` } catch { return null } })()
+    : null
+  const openOffice = () => {
+    const a = document.createElement('a'); a.href = officeHref; a.rel = 'noreferrer'
+    document.body.appendChild(a); a.click(); a.remove()
+  }
+  const dlBtn = (
+    <a href={url} download={name} style={{ ...ovBtn, background: 'var(--accent, #2563eb)', borderRadius: 8, padding: '0 14px', height: 34 }}>다운로드</a>
+  )
+
+  let body
+  if (kind === 'image') body = <img src={url} alt={name} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+  else if (kind === 'video') body = <video src={url} controls autoPlay style={{ maxWidth: '100%', maxHeight: '100%', borderRadius: 8 }} />
+  else if (kind === 'audio') body = <audio src={url} controls autoPlay style={{ width: 'min(480px, 100%)' }} />
+  else if (st.loading && !st.pdf && !st.text && !st.model && !st.error) body = <div style={{ color: 'rgba(255,255,255,.75)', fontSize: 13 }}>불러오는 중…</div>
+  else if (st.error || kind === 'none' || kind == null) {
+    const text = st.error === 'big' ? `파일이 커서(${fmtSize(size)}) 미리볼 수 없습니다.\n내려받아 확인하세요.`
+      : st.error === 'read' ? '이 파일은 미리볼 수 없습니다.\n내려받아 확인하세요.'
+      : `.${ext} 형식은 미리보기를 지원하지 않습니다.\n내려받아 확인하세요.`
+    body = <Notice text={text}>{dlBtn}</Notice>
+  }
+  else if (st.pdf) body = <iframe src={st.pdf} title={name} style={{ width: '100%', height: '100%', border: 'none', borderRadius: 8, background: '#fff' }} />
+  else if (st.text != null) body = <pre style={{ ...paper, margin: 0, padding: 20, fontSize: 12.5, lineHeight: 1.6, whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontFamily: 'Consolas, "D2Coding", monospace' }}>{st.text}</pre>
+  else if (st.model?.kind === 'sheets') body = <SheetsView model={st.model} />
+  else if (st.model?.kind === 'doc') body = <DocView model={st.model} />
+  else if (st.model?.kind === 'slides') body = <SlidesView model={st.model} />
+
+  const fill = st.pdf || st.text != null || st.model
+  return createPortal(
+    // React 이벤트는 포털을 지나 부모(파일 말풍선 <a>)로 올라가므로 여기서 끊는다
+    <div onClick={e => { e.stopPropagation(); onClose() }} onMouseDown={e => e.stopPropagation()}
+      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.88)', zIndex: 99999, display: 'flex', flexDirection: 'column' }}>
+      <div onClick={e => e.stopPropagation()}
+        style={{ flexShrink: 0, padding: '12px 16px', paddingTop: 'max(12px, env(safe-area-inset-top, 12px))', display: 'flex', alignItems: 'center', gap: 10, background: 'rgba(0,0,0,0.4)', color: '#fff' }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{name || '첨부파일'}</div>
+          <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.65)', marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            미리보기{size ? ` · ${fmtSize(size)}` : ''}{kind === 'office' && ext !== 'csv' ? ' · 서식 · 그림은 보이지 않습니다' : ''}
+          </div>
+        </div>
+        {officeHref && (
+          <button onClick={openOffice} style={ovBtn} title="PC 의 Office 에서 엽니다(편집할 때 — Office 보안 경고가 뜰 수 있습니다)">Office 에서 열기</button>
+        )}
+        <a href={url} download={name} title="다운로드" aria-label="다운로드" style={ovBtn}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+        </a>
+        <button onClick={onClose} title="닫기 (Esc)" aria-label="닫기" style={ovBtn}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+        <div onClick={e => { if (e.target !== e.currentTarget) e.stopPropagation() }}
+          style={fill ? { width: '100%', height: '100%', maxWidth: st.model?.kind === 'sheets' || st.pdf ? 'none' : 980 } : { width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          {body}
+        </div>
+      </div>
+    </div>,
+    document.body,
+  )
+}

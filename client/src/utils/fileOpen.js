@@ -4,13 +4,15 @@
 //   데스크톱 앱(talkDesktop.downloadFile 있음)
 //     다운로드 → 앱이 다운로드\assetTalk\ 에 저장 → [파일 열기] [폴더 열기]
 //     (열기는 앱이 받은 파일만, 메시지 ID 로만 지정. 실행 파일은 폴더 열기만)
-//   브라우저
-//     PDF·이미지·텍스트·음성/영상 → 새 탭에서 바로 보기
-//     엑셀·워드·파워포인트       → Office 실행 링크(ms-excel:ofv|u|주소)로 PC 의 Office 에서 바로 열기(읽기 전용)
+//   브라우저  [CHANGE 2026-12-02]
+//     화면 안 미리보기 창(FilePreviewModal) — 내려받지 않으므로 Office 보안 경고가 없다
+//       PDF·이미지·텍스트·음성/영상 그대로, xlsx·csv·docx·pptx·hwpx 는 내용(utils/officePreview.js)
+//       xls·doc·ppt 등 옛 형식은 안내 + 다운로드 + 'Office 에서 열기'(PC)
 //     그 밖의 형식                → '열기' 없음 (다운로드만)
 //   구버전 데스크톱 앱(브리지 없음)은 지금처럼 다운로드만.
 
 import { useSyncExternalStore } from 'react'
+import { previewKind } from '../components/chat/FilePreviewModal'
 
 const extOf = (name) => (String(name || '').split('.').pop() || '').toLowerCase()
 
@@ -36,11 +38,16 @@ export const canOpenDownloaded = (fileName) => !BLOCKED_EXT.has(extOf(fileName))
 
 const absUrl = (href) => { try { return new URL(href, window.location.href).href } catch { return null } }
 
-/** 브라우저 '열기' 방식 — { kind: 'tab'|'office', url } | null */
+/** 브라우저 '열기' 방식 — { kind: 'preview'|'tab'|'office', url } | null
+ *  [CHANGE 2026-12-02] 미리보기 창(FilePreviewModal)이 되는 형식은 모두 'preview'.
+ *    새 탭 · Office 실행 링크는 Office '제한된 보기 · 콘텐츠 사용' 경고가 떠서 바꿨다.
+ *    옛 형식(xls · doc · ppt)도 창을 열어 안내 + 다운로드 + 'Office 에서 열기' 를 보인다(PC 만). */
 export function browserOpenAction(fileName, href) {
   if (!href || bridge()?.isElectron) return null   // 데스크톱 앱은 앱 방식만 사용
   const abs = absUrl(href)
   if (!abs || !/^https?:/.test(abs)) return null
+  const pk = previewKind(fileName)
+  if (pk && (pk !== 'none' || !isMobileUA())) return { kind: 'preview', url: abs }
   const ext = extOf(fileName)
   if (VIEW_EXT.has(ext)) return { kind: 'tab', url: abs }
   if (OFFICE_SCHEME[ext] && !isMobileUA()) return { kind: 'office', url: `${OFFICE_SCHEME[ext]}:ofv|u|${abs}` }
