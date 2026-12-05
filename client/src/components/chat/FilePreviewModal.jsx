@@ -91,13 +91,136 @@ function SheetView({ sheet }) {
   )
 }
 
+// ── 서식 시트(xlsx) — assetMail office-preview.js styledSheetHtml 을 React 로 옮김  [NEW 2026-12-05]
+//   ★ 테두리는 칸마다 오른쪽 · 아래만 긋는다(border-collapse 를 쓰지 않음) — 눈금선이 진한 테두리를 이기지 않게,
+//     맞닿은 선은 이 칸 오른쪽과 옆 칸 왼쪽 중 굵은 것으로. 첫 열 왼쪽 · 첫 줄 위만 그 칸이 긋는다.
+const BD_RANK = { double: 4, solid: 3, dashed: 2, dotted: 1 }
+const strongBd = (a, b) => (!a ? b || null : !b ? a : b.w > a.w || (b.w === a.w && (BD_RANK[b.s] || 0) > (BD_RANK[a.s] || 0)) ? b : a)
+const bdCss = (b) => `${b.w}px ${b.s} ${b.c}`
+const GRID_BD = { w: 1, s: 'solid', c: '#e5e7eb' }
+const HEAD_W = 40, HEAD_H = 22
+
+function StyledSheetView({ sheet, look }) {
+  const xf = look?.xf || []
+  const basePx = look?.basePx || 15
+  const layout = useMemo(() => {
+    const hid = new Set(sheet.hiddenRows || [])
+    const visRows = [], visCols = []
+    for (let r = 0; r < sheet.nRows; r++) if (!hid.has(r)) visRows.push(r)
+    for (let c = 0; c < sheet.cols; c++) if (sheet.colW[c] > 0) visCols.push(c)
+    // 병합: 범위 안 첫 「보이는 줄 · 열」 칸에 span, 나머지는 덮임
+    const span = new Map(), covered = new Set()
+    for (const m of sheet.merges) {
+      const rs = visRows.filter(r => r >= m.r && r < m.r + m.rs), cs = visCols.filter(c => c >= m.c && c < m.c + m.cs)
+      for (let r = m.r; r < m.r + m.rs; r++) for (let c = m.c; c < m.c + m.cs; c++) covered.add(`${r},${c}`)
+      if (!rs.length || !cs.length) continue
+      covered.delete(`${rs[0]},${cs[0]}`)
+      span.set(`${rs[0]},${cs[0]}`, { rs: rs.length, cs: cs.length, lastR: rs[rs.length - 1], lastC: cs[cs.length - 1] })
+    }
+    const rIdx = new Map(visRows.map((r, i) => [r, i])), cIdx = new Map(visCols.map((c, i) => [c, i]))
+    return { visRows, visCols, span, covered, rIdx, cIdx }
+  }, [sheet])
+  const { visRows, visCols, span, covered, rIdx, cIdx } = layout
+  if (!visRows.length || !visCols.length) return <div style={{ padding: 24, color: '#6b7280', fontSize: 13 }}>빈 시트입니다.</div>
+
+  const cellAt = (r, c) => sheet.rows[r]?.[c]
+  const stOf = (r, c) => { const x = cellAt(r, c); return x ? xf[x.s] || {} : {} }
+  const bd = (r, c, k) => (stOf(r, c).bd || {})[k] || null
+  const nextC = (c) => { const i = cIdx.get(c); return i != null && i + 1 < visCols.length ? visCols[i + 1] : c + 1 }
+  const nextR = (r) => { const i = rIdx.get(r); return i != null && i + 1 < visRows.length ? visRows[i + 1] : r + 1 }
+  const grid = sheet.grid ? GRID_BD : null
+  const head = { background: '#f3f4f6', color: '#6b7280', fontSize: 11, fontWeight: 400, border: '1px solid #e5e7eb', padding: 0, textAlign: 'center' }
+  const total = HEAD_W + visCols.reduce((a, c) => a + sheet.colW[c], 0)
+
+  const rowsOut = visRows.map((r, ri) => {
+    const tds = []
+    for (const c of visCols) {
+      const key = `${r},${c}`
+      if (covered.has(key)) continue
+      const g = span.get(key)
+      const lastR = g ? g.lastR : r, lastC = g ? g.lastC : c
+      const x = cellAt(r, c), st = x ? xf[x.s] || {} : {}
+      const css = { padding: '0 3px', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'clip', boxSizing: 'border-box' }
+      // 선
+      let br = null, bb = null
+      for (let i = rIdx.get(r); i <= rIdx.get(lastR); i++) { const y = visRows[i]; br = strongBd(br, strongBd(bd(y, lastC, 'r'), bd(y, nextC(lastC), 'l'))) }
+      for (let i = cIdx.get(c); i <= cIdx.get(lastC); i++) { const xc = visCols[i]; bb = strongBd(bb, strongBd(bd(lastR, xc, 'b'), bd(nextR(lastR), xc, 't'))) }
+      br = br || grid; bb = bb || grid
+      if (br) css.borderRight = bdCss(br)
+      if (bb) css.borderBottom = bdCss(bb)
+      const bl = c === visCols[0] ? bd(r, c, 'l') : null, bt = ri === 0 ? bd(r, c, 't') : null
+      if (bl) css.borderLeft = bdCss(bl)
+      if (bt) css.borderTop = bdCss(bt)
+      // 글꼴 · 채움
+      if (st.fill) css.background = st.fill
+      if (st.b) css.fontWeight = 700
+      if (st.i) css.fontStyle = 'italic'
+      if (st.u || st.st) css.textDecoration = [st.u ? 'underline' : '', st.st ? 'line-through' : ''].join(' ').trim()
+      if (st.sz) css.fontSize = Math.round(st.sz * 4 / 3)
+      // 글자 색: 표시 형식의 색([Red]) → 칸 글꼴(흰 글자로 숨긴 칸도 그대로 — 엑셀처럼 안 보임)
+      const tc = x?.fc || st.color
+      if (tc) css.color = tc
+      // 맞춤
+      const v = x?.t ?? ''
+      const al = st.al === 'centerContinuous' || st.al === 'distributed' ? 'center' : st.al === 'fill' ? 'left'
+        : st.al && st.al !== 'general' ? st.al : x?.num ? 'right' : v === 'TRUE' || v === 'FALSE' ? 'center' : null
+      if (al) css.textAlign = al
+      css.verticalAlign = st.va === 'center' || st.va === 'distributed' ? 'middle' : st.va === 'top' || st.va === 'justify' ? 'top' : 'bottom'
+      if (st.ind) css.paddingLeft = 3 + st.ind * 9
+      if (st.wrap) { css.whiteSpace = 'pre-wrap'; css.wordBreak = 'break-word' }
+      else if (v && !x?.num && (!al || al === 'left') && !g) {
+        // 엑셀처럼 옆 칸이 비어 있으면 글이 넘어가 보이게
+        const nk = `${r},${nextC(c)}`, nx = cellAt(r, nextC(c))
+        if (nextC(c) < sheet.cols && !(nx && nx.t) && !span.has(nk) && !covered.has(nk)) css.overflow = 'visible'
+      }
+      tds.push(<td key={c} rowSpan={g?.rs > 1 ? g.rs : undefined} colSpan={g?.cs > 1 ? g.cs : undefined}
+        title={v.length > 30 && !st.wrap ? v : undefined} style={css}>{v}</td>)
+    }
+    return (
+      <tr key={r} style={{ height: sheet.rowH[r] }}>
+        <th style={{ ...head, position: 'sticky', left: 0, zIndex: 1, textAlign: 'right', paddingRight: 4 }}>{r + 1}</th>
+        {tds}
+      </tr>
+    )
+  })
+
+  return (
+    <div style={{ position: 'relative', width: total, fontSize: basePx, color: '#000' }}>
+      <table style={{ borderCollapse: 'separate', borderSpacing: 0, tableLayout: 'fixed', width: total, fontFamily: '"맑은 고딕", "Malgun Gothic", inherit', lineHeight: 1.25 }}>
+        <colgroup>
+          <col style={{ width: HEAD_W }} />
+          {visCols.map(c => <col key={c} style={{ width: sheet.colW[c] }} />)}
+        </colgroup>
+        <thead>
+          <tr style={{ height: HEAD_H }}>
+            <th style={{ ...head, position: 'sticky', top: 0, left: 0, zIndex: 3 }} />
+            {visCols.map(c => <th key={c} style={{ ...head, position: 'sticky', top: 0, zIndex: 2 }}>{colName(c)}</th>)}
+          </tr>
+        </thead>
+        <tbody>{rowsOut}</tbody>
+      </table>
+      {/* 그림 — 시트 왼쪽 위 기준 화소(숨긴 줄 · 열은 0). 줄이 글자로 늘어나면 조금 어긋날 수 있다 */}
+      {(sheet.pics || []).map((p, k) => {
+        const box = { position: 'absolute', left: HEAD_W + p.x, top: HEAD_H + p.y, width: p.w, height: p.h, pointerEvents: 'none' }
+        if (!p.crop) return <img key={k} alt="" src={p.src} style={box} />
+        const [l, t, rr, b] = p.crop, fw = p.w / (1 - l - rr), fh = p.h / (1 - t - b)
+        return (
+          <span key={k} style={{ ...box, overflow: 'hidden' }}>
+            <img alt="" src={p.src} style={{ position: 'absolute', left: -Math.round(fw * l), top: -Math.round(fh * t), width: Math.round(fw), height: Math.round(fh), maxWidth: 'none' }} />
+          </span>
+        )
+      })}
+    </div>
+  )
+}
+
 function SheetsView({ model }) {
   const [i, setI] = useState(0)
   const sheet = model.sheets[i]
   if (!sheet) return <Notice text="표시할 시트가 없습니다." />
   return (
     <div style={{ ...paper, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-      <div style={{ flex: 1, overflow: 'auto', minHeight: 0 }}><SheetView sheet={sheet} /></div>
+      <div style={{ flex: 1, overflow: 'auto', minHeight: 0 }}>{sheet.styled ? <StyledSheetView sheet={sheet} look={model.look} /> : <SheetView sheet={sheet} />}</div>
       {(model.sheets.length > 1 || sheet.truncated) && (
         <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 2, borderTop: '1px solid #e5e7eb', background: '#f9fafb', padding: '0 6px', overflowX: 'auto' }}>
           {model.sheets.map((s, k) => (
@@ -290,7 +413,7 @@ export default function FilePreviewModal({ url, name, size, onClose, load, onDow
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{name || '첨부파일'}</div>
           <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.65)', marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            미리보기{size ? ` · ${fmtSize(size)}` : ''}{kind === 'office' && ext !== 'csv' ? ' · 서식 · 그림은 보이지 않습니다' : ''}
+            미리보기{size ? ` · ${fmtSize(size)}` : ''}{kind === 'office' && ext !== 'csv' && !/^xls[xm]$/.test(ext) ? ' · 서식 · 그림은 보이지 않습니다' : ''}
           </div>
         </div>
         {officeHref && (
