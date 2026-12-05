@@ -15,7 +15,7 @@ import { ko } from 'date-fns/locale'
 import useStore from '../../store/useStore'
 import http from '../../api'
 import Avatar from '../ui/Avatar'
-import FileOpenLinks from './FileOpenLinks'   // [NEW 2026-12-01] 첨부파일 열기
+import FileOpenLinks, { FilePreviewTrigger } from './FileOpenLinks'   // [NEW 2026-12-01] 첨부파일 열기 · [2026-12-05] 말풍선 클릭 미리보기
 import { isDesktopFiles, desktopDownload, toastOpenError } from '../../utils/fileOpen'
 import ReactionPicker, { QUICK_REACTIONS } from '../ui/ReactionPicker'
 import PartnerBadge, { getUserBadgeVariant } from '../ui/PartnerBadge'
@@ -453,7 +453,9 @@ function Message({
                     />
                   </div>
                 )}
-                <a href={msg.fileUrl} target="_blank" rel="noreferrer" className="at-fbub"
+                {/* [CHANGE 2026-12-05] 브라우저: 말풍선을 누르면 바로 미리보기 창('열기' 링크 삭제) */}
+                <FilePreviewTrigger as="a" msg={msg} href={msg.fileUrl}
+                  target="_blank" rel="noreferrer" className="at-fbub"
                   onClick={e => {
                     // [NEW 2026-12-01] 데스크톱 앱 — 앱이 받아 저장 ('파일 열기 · 폴더 열기' 가능)
                     if (isDesktopFiles() && msg.id) {
@@ -507,7 +509,7 @@ function Message({
                   </div>
                   <FileOpenLinks msg={msg} href={msg.fileUrl} />
                 </div>
-              </a>
+              </FilePreviewTrigger>
               </div>
             )
           ) : (

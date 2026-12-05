@@ -12,7 +12,7 @@ import { X } from 'lucide-react'
 import useStore from '../../store/useStore'
 import InviteBanner from './InviteBanner'
 import CallRecordBubble from './CallRecordBubble'
-import FileOpenLinks from './FileOpenLinks'   // [NEW 2026-12-01] 첨부파일 열기
+import FileOpenLinks, { FilePreviewTrigger } from './FileOpenLinks'   // [NEW 2026-12-01] 첨부파일 열기 · [2026-12-05] 말풍선 클릭 미리보기
 import { PreviewBody, previewKind, officeOpenHref, openOfficeHref } from './FilePreviewModal'   // [NEW 2026-12-02] 첨부 파일함 미리보기
 import { isDesktopFiles, desktopDownload, toastOpenError } from '../../utils/fileOpen'
 import InviteCard from './InviteCard'
@@ -6196,7 +6196,8 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
                       const _extLabel = _ext.toUpperCase()
                       return (
                       <div style={{ position:'relative', display:'inline-flex', maxWidth:340 }}>
-                      <div style={{
+                      {/* [CHANGE 2026-12-05] 브라우저: 말풍선을 누르면 바로 미리보기 창('열기' 링크 삭제) */}
+                      <FilePreviewTrigger msg={msg} href={fileHref} style={{
                           display:'flex', alignItems:'center', gap:10,
                           padding:'9px 10px 9px 9px',
                           paddingRight: 36,
@@ -6230,7 +6231,7 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
                             fontSize:10, marginTop:2,
                             color: 'var(--text-3)',
                           }}>{fmtSize(msg.fileSize)}</div>
-                          {/* [NEW 2026-12-01] 열기 — 데스크톱 앱: 파일 열기·폴더 열기 / 브라우저: 새 탭·Office */}
+                          {/* [NEW 2026-12-01] 열기 — 데스크톱 앱: 파일 열기·폴더 열기 (브라우저는 말풍선 클릭 미리보기) */}
                           <FileOpenLinks msg={msg} href={fileHref} />
                           {msg.caption && (
                             <div style={{
@@ -6241,7 +6242,7 @@ export default function ChatFloatingWindow({ win, index, onClose, onFocus, isFoc
                             }}>{msg.caption}</div>
                           )}
                         </div>
-                      </div>
+                      </FilePreviewTrigger>
                       {/* [NEW 2026-04-26] 다운로드 오버레이 — 파일 풍선 우측 상단 항상 표시 */}
                       {fileHref && (
                         <a href={fileHref} download={msg.fileName} target="_blank" rel="noreferrer" title="다운로드"
