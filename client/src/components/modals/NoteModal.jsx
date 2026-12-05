@@ -55,6 +55,7 @@ import { isGuest as isGuestUser, isPartner as isPartnerHelper } from '../../util
 import Avatar, { avatarBaseColor } from '../ui/Avatar'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
 import { appConfirm } from '../ui/AppDialog'   // 브라우저 기본 confirm 대신 앱 팝업
+import { PreviewOpenButton } from '../chat/FileOpenLinks'   // [NEW 2026-12-05] 첨부 '열기' — 화면 안 미리보기
 
 /* ── 날짜 포맷 ── */
 // [FIX 시간포맷] 쪽지 시간: 항상 yyyy.MM.dd HH:mm 전체 형식 (오늘/올해 단축 없음)
@@ -866,6 +867,10 @@ function DetailPopup({ note, box, onClose, onReply, onForward, onMarkRead, onSta
                         </div>
                         <div style={{ fontSize:11, color:'var(--text-3)', marginTop:2 }}>
                           {a.fileSize ? fmtSize(a.fileSize) : ''} · 클릭해서 다운로드
+                          {/* [NEW 2026-12-05] 브라우저: 대화방 첨부 '열기' 와 같은 화면 안 미리보기 */}
+                          <PreviewOpenButton name={fname} url={resolvedUrl} size={a.fileSize}
+                            style={{ background:'none', border:'none', padding:0, marginLeft:6, cursor:'pointer',
+                              fontSize:11, color:'var(--accent)', textDecoration:'underline', textUnderlineOffset:2, fontFamily:'inherit' }} />
                         </div>
                       </div>
                       <Download size={13} color="var(--text-3)" style={{ flexShrink:0 }} />

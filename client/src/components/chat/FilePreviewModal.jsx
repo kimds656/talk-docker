@@ -7,18 +7,13 @@
 //   [경고] 닫기 단추 · Esc 를 없애지 말 것 — 화면을 덮는 창의 유일한 탈출구다.
 import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { parseOffice, decodeText, DOC_PREVIEW_EXT, canDecompress } from '../../utils/officePreview'
+import { parseOffice, decodeText, DOC_PREVIEW_EXT, canDecompress, OFFICE_SCHEME } from '../../utils/officePreview'
 
 const extOf = (name) => (String(name || '').split('.').pop() || '').toLowerCase()
 const IMG = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'])
 const VID = new Set(['mp4', 'webm', 'mov', 'm4v'])
 const AUD = new Set(['mp3', 'wav', 'm4a', 'ogg'])
 const TXT = new Set(['txt', 'log', 'md', 'json', 'xml'])
-const OFFICE_SCHEME = {
-  xls: 'ms-excel', xlsx: 'ms-excel', xlsm: 'ms-excel', xlsb: 'ms-excel', csv: 'ms-excel',
-  doc: 'ms-word', docx: 'ms-word', rtf: 'ms-word',
-  ppt: 'ms-powerpoint', pptx: 'ms-powerpoint', pps: 'ms-powerpoint', ppsx: 'ms-powerpoint',
-}
 const MAX_PARSE = 30 * 1024 * 1024   // 이보다 큰 문서는 브라우저에서 읽지 않는다(멈춤 방지)
 const isMobileUA = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '')
 
@@ -165,25 +160,39 @@ function Notice({ text, children }) {
 
 
 /** 미리보기 본문 — 미리보기 창과 대화창 첨부 파일함 미리보기(ChatFloatingWindow RoomDrawer)가 함께 쓴다
- *  [NEW 2026-12-02] 파일함은 이전 · 다음 · 머리를 그대로 두고 본문만 이것으로 바꾼다. */
-export function PreviewBody({ url, name, size }) {
+ *  [NEW 2026-12-02] 파일함은 이전 · 다음 · 머리를 그대로 두고 본문만 이것으로 바꾼다.
+ *  [NEW 2026-12-05] load · onDownload — 주소로 바로 받을 수 없는 파일(고객사 관리자 열람: 서버 경유 · 토큰 인증)
+ *    load: () => Promise<Blob|ArrayBuffer>. 주면 그림 · 동영상 · 소리도 이것으로 받아 보인다(url 은 쓰지 않음).
+ *    onDownload: 다운로드 단추가 <a href download> 대신 이것을 부른다. */
+export function PreviewBody({ url, name, size, load, onDownload }) {
   const ext = extOf(name)
   const kind = previewKind(name)
-  const fetches = kind === 'office' || kind === 'pdf' || kind === 'text'
+  const media = kind === 'image' || kind === 'video' || kind === 'audio'
+  const fetches = kind === 'office' || kind === 'pdf' || kind === 'text' || (!!load && media)
   const [st, setSt] = useState({ loading: fetches })
 
   useEffect(() => {
     setSt({ loading: fetches })
     if (!fetches) return
-    if (kind === 'office' && size > MAX_PARSE) { setSt({ error: 'big' }); return }
+    // load(서버 경유)는 파일 전체를 메모리로 받으므로 동영상 · 소리도 같은 한도
+    if ((kind === 'office' || load) && size > MAX_PARSE) { setSt({ error: 'big' }); return }
     let alive = true, objUrl = null
     ;(async () => {
       try {
-        const res = await fetch(url, { credentials: 'include' })
-        if (!res.ok) throw new Error(`http ${res.status}`)
-        const buf = await res.arrayBuffer()
+        let buf
+        if (load) {
+          const got = await load()
+          buf = got instanceof ArrayBuffer ? got : await new Blob([got]).arrayBuffer()
+        } else {
+          const res = await fetch(url, { credentials: 'include' })
+          if (!res.ok) throw new Error(`http ${res.status}`)
+          buf = await res.arrayBuffer()
+        }
         if (!alive) return
-        if (kind === 'pdf') {
+        if (media) {
+          objUrl = URL.createObjectURL(new Blob([buf]))
+          setSt({ media: objUrl })
+        } else if (kind === 'pdf') {
           // 서버 응답 형식과 무관하게 PDF 로 보이게 — 내려받기로 넘어가지 않는다
           objUrl = URL.createObjectURL(new Blob([buf], { type: 'application/pdf' }))
           setSt({ pdf: objUrl })
@@ -200,16 +209,22 @@ export function PreviewBody({ url, name, size }) {
       }
     })()
     return () => { alive = false; if (objUrl) URL.revokeObjectURL(objUrl) }
+    // load 는 부르는 쪽에서 매번 새 함수일 수 있어 의존성에서 뺀다(파일이 바뀌면 url · name 이 바뀐다)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [url, name, size, kind, ext, fetches])
 
-  const dlBtn = (
-    <a href={url} download={name} style={{ ...ovBtn, background: 'var(--accent, #2563eb)', borderRadius: 8, padding: '0 14px', height: 34 }}>다운로드</a>
-  )
+  const dlStyle = { ...ovBtn, background: 'var(--accent, #2563eb)', borderRadius: 8, padding: '0 14px', height: 34 }
+  const dlBtn = onDownload
+    ? <button type="button" onClick={onDownload} style={dlStyle}>다운로드</button>
+    : <a href={url} download={name} style={dlStyle}>다운로드</a>
+  const src = load ? st.media : url
 
   let body
-  if (kind === 'image') body = <img src={url} alt={name} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
-  else if (kind === 'video') body = <video src={url} controls autoPlay style={{ maxWidth: '100%', maxHeight: '100%', borderRadius: 8 }} />
-  else if (kind === 'audio') body = <audio src={url} controls autoPlay style={{ width: 'min(480px, 100%)' }} />
+  if (media && src && !st.error) {
+    if (kind === 'image') body = <img src={src} alt={name} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+    else if (kind === 'video') body = <video src={src} controls autoPlay style={{ maxWidth: '100%', maxHeight: '100%', borderRadius: 8 }} />
+    else body = <audio src={src} controls autoPlay style={{ width: 'min(480px, 100%)' }} />
+  }
   else if (st.loading && !st.pdf && !st.text && !st.model && !st.error) body = <div style={{ color: 'rgba(255,255,255,.75)', fontSize: 13 }}>불러오는 중…</div>
   else if (st.error || kind === 'none' || kind == null) {
     const text = st.error === 'big' ? `파일이 커서(${fmtSize(size)}) 미리볼 수 없습니다.\n내려받아 확인하세요.`
@@ -245,7 +260,10 @@ export function openOfficeHref(href) {
   document.body.appendChild(a); a.click(); a.remove()
 }
 
-export default function FilePreviewModal({ url, name, size, onClose }) {
+/** 미리보기 창.
+ *  [NEW 2026-12-05] load · onDownload — PreviewBody 참고. url 이 없으면 'Office 에서 열기' 는 보이지 않는다.
+ *    noCopy: 복사 · 글자 선택 막기(고객사 관리자 열람 — 읽기 전용 화면과 같게) */
+export default function FilePreviewModal({ url, name, size, onClose, load, onDownload, noCopy }) {
   const ext = extOf(name)
   const kind = previewKind(name)
 
@@ -255,11 +273,18 @@ export default function FilePreviewModal({ url, name, size, onClose }) {
     return () => window.removeEventListener('keydown', h, true)
   }, [onClose])
 
-  const officeHref = officeOpenHref(url, name)
+  const officeHref = url ? officeOpenHref(url, name) : null
+  const dlIcon = (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" />
+    </svg>
+  )
   return createPortal(
     // React 이벤트는 포털을 지나 부모(파일 말풍선 <a>)로 올라가므로 여기서 끊는다
     <div onClick={e => { e.stopPropagation(); onClose() }} onMouseDown={e => e.stopPropagation()}
-      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.88)', zIndex: 99999, display: 'flex', flexDirection: 'column' }}>
+      onCopy={noCopy ? e => e.preventDefault() : undefined} onContextMenu={noCopy ? e => e.preventDefault() : undefined}
+      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.88)', zIndex: 99999, display: 'flex', flexDirection: 'column',
+        ...(noCopy ? { userSelect: 'none', WebkitUserSelect: 'none' } : null) }}>
       <div onClick={e => e.stopPropagation()}
         style={{ flexShrink: 0, padding: '12px 16px', paddingTop: 'max(12px, env(safe-area-inset-top, 12px))', display: 'flex', alignItems: 'center', gap: 10, background: 'rgba(0,0,0,0.4)', color: '#fff' }}>
         <div style={{ flex: 1, minWidth: 0 }}>
@@ -271,11 +296,9 @@ export default function FilePreviewModal({ url, name, size, onClose }) {
         {officeHref && (
           <button onClick={() => openOfficeHref(officeHref)} style={ovBtn} title="PC 의 Office 에서 엽니다(편집할 때 — Office 보안 경고가 뜰 수 있습니다)">Office 에서 열기</button>
         )}
-        <a href={url} download={name} title="다운로드" aria-label="다운로드" style={ovBtn}>
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" />
-          </svg>
-        </a>
+        {onDownload
+          ? <button type="button" onClick={onDownload} title="다운로드" aria-label="다운로드" style={ovBtn}>{dlIcon}</button>
+          : <a href={url} download={name} title="다운로드" aria-label="다운로드" style={ovBtn}>{dlIcon}</a>}
         <button onClick={onClose} title="닫기 (Esc)" aria-label="닫기" style={ovBtn}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
             <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
@@ -283,7 +306,7 @@ export default function FilePreviewModal({ url, name, size, onClose }) {
         </button>
       </div>
       <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-        <PreviewBody url={url} name={name} size={size} />
+        <PreviewBody url={url} name={name} size={size} load={load} onDownload={onDownload} />
       </div>
     </div>,
     document.body,

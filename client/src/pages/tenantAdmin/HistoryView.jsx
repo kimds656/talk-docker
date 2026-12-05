@@ -6,8 +6,10 @@
 //   · 조회조건: 범위(사내/외부/시스템) · 유형(1:1/그룹)
 //   디자인: assetMail 메일관리자 화면 체계 — ./ui.jsx
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, FileText, Download, Clock, Users, FilePlus2, StopCircle, ListChecks } from 'lucide-react'
+import { ArrowLeft, FileText, Download, Clock, Users, FilePlus2, StopCircle, ListChecks, Eye } from 'lucide-react'
 import { tenantAdminAPI } from '../../api/tenantAdminApi'
+// [NEW 2026-12-05] 첨부 미리보기 — 대화방 첨부 '열기' 와 같은 화면 안 미리보기(서버 경유로 받아 blob 으로 보임)
+import FilePreviewModal, { previewKind } from '../../components/chat/FilePreviewModal'
 import { appConfirm, appPrompt } from '../../components/ui/AppDialog'   // 브라우저 기본 팝업 대신 앱 팝업
 import {
   T, fmt, Card, Btn, Badge, Notice, Switch, FilterCard, SearchBox, Seg, Label, TableCard, td, tdSub, Loading, Modal,
@@ -122,7 +124,7 @@ function StepBar({ request: r, compact }) {
 const EVENT = {
   request: ['열람 요청', 'info'], approve: ['승인', 'ok'], reject: ['반려', 'dang'], cancel: ['요청 취소', 'gray'],
   view_start: ['열람 시작', 'info'], room_open: ['대화방 열람', 'gray'], search: ['키워드 검색', 'warn'],
-  download: ['첨부 다운로드', 'warn'], end: ['열람 종료', 'ok'], expire: ['기간 만료 종료', 'gray'],
+  download: ['첨부 다운로드', 'warn'], preview: ['첨부 미리보기', 'info'], end: ['열람 종료', 'ok'], expire: ['기간 만료 종료', 'gray'],
 }
 const dur = (a, b) => {
   if (!a || !b) return '—'
@@ -145,7 +147,7 @@ function EventsModal({ request, onClose }) {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 8 }}>
             {[['열람 기간', q?.startedAt ? `${fmt(q.startedAt)} ~ ${q.endedAt ? fmt(q.endedAt) : '진행 중'}` : '열람 전'],
               ['열람 시간', q?.startedAt ? dur(q.startedAt, q.endedAt || new Date()) : '—'],
-              ['열람한 대화방', `${rooms}개`], ['키워드 검색', `${cnt('search')}회`], ['첨부 다운로드', `${cnt('download')}건`],
+              ['열람한 대화방', `${rooms}개`], ['키워드 검색', `${cnt('search')}회`], ['첨부 다운로드', `${cnt('download')}건`], ['첨부 미리보기', `${cnt('preview')}건`],
               ['종료 사유', q?.endReason === 'manual' ? '담당자 종료' : q?.endReason === 'expired' ? '기간 만료' : '—']].map(([k, v]) => (
               <div key={k} style={{ padding: '10px 12px', border: `1px solid ${T.line}`, borderRadius: 10 }}>
                 <div style={{ fontSize: 11, color: T.sub }}>{k}</div>
@@ -162,7 +164,7 @@ function EventsModal({ request, onClose }) {
               {ev.map(e => {
                 const [label, tone] = EVENT[e.event] || [e.event, 'gray']
                 const info = e.event === 'search' ? <><b>"{e.keyword}"</b> · 결과 {e.detail?.results ?? 0}건</>
-                  : e.event === 'download' ? e.detail?.fileName
+                  : e.event === 'download' || e.event === 'preview' ? e.detail?.fileName
                   : e.event === 'room_open' ? `메시지 ${e.detail?.messages ?? 0}건 표시`
                   : e.event === 'request' ? e.detail?.reason
                   : e.event === 'approve' ? `승인 후 ${e.detail?.days ?? 7}일간 열람${e.detail?.note ? ` · ${e.detail.note}` : ''}`
@@ -199,6 +201,8 @@ function Viewer({ request, viewer, onBack, onEnded, toast }) {
   const [kw, setKw] = useState('')
   const [found, setFound] = useState(null)      // 키워드 검색 결과
   const [hit, setHit] = useState(null)          // 강조할 메시지
+  const [pv, setPv] = useState(null)            // [NEW 2026-12-05] 미리보기 중인 첨부 메시지
+  const closePv = useCallback(() => setPv(null), [])   // 창의 Esc 처리기가 매번 다시 걸리지 않게
   const boxRef = useRef(null)
 
   useEffect(() => {
@@ -266,6 +270,13 @@ function Viewer({ request, viewer, onBack, onEnded, toast }) {
   }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {/* [NEW 2026-12-05] 첨부 미리보기 — 서버 경유(?preview=1, 이력 'preview'), 읽기 전용(복사 막음), Office 에서 열기 없음 */}
+      {pv && (
+        <FilePreviewModal key={pv.id} name={pv.fileName} size={pv.fileSize} noCopy
+          load={() => tenantAdminAPI.historyFile(request.id, pv.id, { preview: true })}
+          onDownload={() => download(pv)}
+          onClose={closePv} />
+      )}
       <Card>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
           <Btn onClick={onBack}><ArrowLeft size={13} /> 목록</Btn>
@@ -361,6 +372,7 @@ function Viewer({ request, viewer, onBack, onEnded, toast }) {
                         : m.hasFile ? (
                           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                             <FileText size={15} color={T.accent} /> {mark(m.fileName || '첨부파일')} <span style={{ color: T.mute, fontSize: 11 }}>{size(m.fileSize)}</span>
+                            {(previewKind(m.fileName) || 'none') !== 'none' && <Btn sm onClick={() => setPv(m)}><Eye size={12} /> 미리보기</Btn>}
                             <Btn sm onClick={() => download(m)}><Download size={12} /> 받기</Btn>
                           </span>
                         ) : (m.type === 'text' || m.type === 'system') ? mark(m.content) : `[${m.type}] ${m.content || ''}`}

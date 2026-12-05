@@ -71,7 +71,8 @@ export const tenantAdminAPI = {
   cancelHistory:     (id)                     => taHttp.put(`/tenant-admin/history/requests/${id}/cancel`),
   historyRooms:      (id, params)             => taHttp.get(`/tenant-admin/history/requests/${id}/rooms`, { params }),
   historyMessages:   (id, roomId, params)     => taHttp.get(`/tenant-admin/history/requests/${id}/rooms/${roomId}/messages`, { params }),
-  historyFile:       (id, messageId)          => taHttp.get(`/tenant-admin/history/requests/${id}/files/${messageId}`, { responseType: 'blob' }),
+  historyFile:       (id, messageId, opts)    => taHttp.get(`/tenant-admin/history/requests/${id}/files/${messageId}`,
+                                                   { responseType: 'blob', params: opts?.preview ? { preview: 1 } : undefined }),   // preview: 화면 안 미리보기(이력 'preview')
   historySearch:     (id, q)                  => taHttp.get(`/tenant-admin/history/requests/${id}/search`, { params: { q } }),
   historyEnd:        (id)                     => taHttp.put(`/tenant-admin/history/requests/${id}/end`),
   historyEvents:     (id)                     => taHttp.get(`/tenant-admin/history/requests/${id}/events`),

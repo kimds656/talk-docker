@@ -26,6 +26,7 @@ import { useBreakpoint } from '../../hooks/useBreakpoint'
 import { useRingtone } from '../../hooks/useRingtone'
 import { displayName as getDisplayName } from '../../utils/user'
 import http, { roomAPI } from '../../api'
+import { PreviewOpenButton } from './FileOpenLinks'   // [NEW 2026-12-05] 통합검색 파일 '열기' — 화면 안 미리보기
 // [빌드 자립] 주소록 숨김/확인(협업 N) 로컬 유틸을 아래 모듈 스코프에 인라인 — 별도 util 파일 불필요
 import BlockListTab from '../modals/BlockListTab'
 import { fetchFolders, addFolder, updateFolder, deleteFolder, colorMeta, FOLDER_COLORS } from '../../utils/memoFolders'
@@ -3110,6 +3111,12 @@ function SearchRow({ item, type, keyword, isChecked, onCheck, onStar, onClick })
       <span style={{ fontSize:11, color: isUnread ? 'var(--accent)' : 'var(--text-3)', fontWeight: isUnread ? 600 : 400, flexShrink:0, minWidth:90, textAlign:'right', whiteSpace:'nowrap' }}>
         {fmtTime(type === 'memo' ? (item.updatedAt || item.createdAt) : item.createdAt)}
       </span>
+      {/* [NEW 2026-12-05] 파일 열기 — 대화방 첨부 '열기' 와 같은 화면 안 미리보기(브라우저) */}
+      {type === 'file' && (
+        <PreviewOpenButton name={item.fileName} url={item.fileUrl} size={item.fileSize}
+          style={{ height:24, padding:'0 8px', background:'var(--search-bg,#f0f0f0)', border:'none', borderRadius:5,
+            fontSize:11, color:'var(--text-2)', cursor:'pointer', flexShrink:0, fontFamily:'inherit' }} />
+      )}
       {/* 파일 다운로드 버튼 */}
       {type === 'file' && (
         <a href={item.fileUrl} target="_blank" rel="noreferrer"

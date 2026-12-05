@@ -72,7 +72,7 @@ module.exports = function registerTenantHistory(deps, ta) {
         request_id  UUID        NOT NULL REFERENCES tenant_history_requests(id) ON DELETE CASCADE,
         tenant_id   UUID        NOT NULL,
         actor_id    UUID,
-        event       TEXT        NOT NULL,   -- request|approve|reject|cancel|view_start|room_open|search|download|end|expire
+        event       TEXT        NOT NULL,   -- request|approve|reject|cancel|view_start|room_open|search|download|preview|end|expire
         room_id     UUID,
         keyword     TEXT,
         detail      JSONB,
@@ -549,8 +549,10 @@ module.exports = function registerTenantHistory(deps, ta) {
   })
 
   // 첨부 다운로드 — 서버 경유(직접 URL 미노출)
+  //   [NEW 2026-12-05] ?preview=1 — 화면 안 미리보기(내려받지 않음). 권한 검사는 같고 이력만 'preview' 로 따로 남긴다.
   app.get('/api/tenant-admin/history/requests/:id/files/:messageId', tenantAdminAuth, async (req, res) => {
     try {
+      const preview = req.query.preview === '1'
       const r = await requireViewable(req, res); if (!r) return
       if (!isUuid(req.params.messageId)) return res.status(404).json({ error: '파일을 찾을 수 없습니다' })
       const { rows } = await query(
@@ -568,10 +570,16 @@ module.exports = function registerTenantHistory(deps, ta) {
       const abs = path.resolve(uploadsDir, decodeURIComponent(rel))
       if (!abs.startsWith(path.resolve(uploadsDir) + path.sep) || !fs.existsSync(abs))
         return res.status(404).json({ error: '파일이 서버에 없습니다' })
-      await audit({ query }, { tenantId: req.ta.tenantId, actorId: req.ta.userId, action: 'history.download',
+      await audit({ query }, { tenantId: req.ta.tenantId, actorId: req.ta.userId, action: preview ? 'history.preview' : 'history.download',
                                targetId: m.id, detail: { requestId: r.id, roomId: m.room_id, fileName: m.file_name }, ip: req.ta.ip })
-      await logEvent({ query }, { requestId: r.id, tenantId: req.ta.tenantId, actorId: req.ta.userId, event: 'download',
+      await logEvent({ query }, { requestId: r.id, tenantId: req.ta.tenantId, actorId: req.ta.userId, event: preview ? 'preview' : 'download',
                                   roomId: m.room_id, detail: { fileName: m.file_name }, ip: req.ta.ip })
+      if (preview) {
+        // 브라우저가 내려받기로 넘기지 않게 — 화면에서는 blob 으로만 읽는다
+        res.setHeader('Content-Type', 'application/octet-stream')
+        res.setHeader('Cache-Control', 'no-store')
+        return res.sendFile(abs)
+      }
       res.download(abs, m.file_name || path.basename(abs))
     } catch (e) { log.error('[history/file]', e.message); if (!res.headersSent) res.status(500).json({ error: '서버 오류' }) }
   })

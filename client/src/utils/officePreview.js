@@ -320,6 +320,12 @@ async function readPptx(zip) {
 }
 
 // ── 진입점 ───────────────────────────────────────────────────────
+// PC 의 Office 실행 링크(ms-excel:ofv|u|주소) 종류 — fileOpen.js · FilePreviewModal 이 함께 쓴다
+export const OFFICE_SCHEME = {
+  xls: 'ms-excel', xlsx: 'ms-excel', xlsm: 'ms-excel', xlsb: 'ms-excel', csv: 'ms-excel',
+  doc: 'ms-word', docx: 'ms-word', rtf: 'ms-word',
+  ppt: 'ms-powerpoint', pptx: 'ms-powerpoint', pps: 'ms-powerpoint', ppsx: 'ms-powerpoint',
+}
 export const DOC_PREVIEW_EXT = new Set(['xlsx', 'xlsm', 'csv', 'docx', 'pptx', 'ppsx', 'hwpx'])
 export const canDecompress = () => typeof DecompressionStream === 'function'
 

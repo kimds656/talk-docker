@@ -38,6 +38,7 @@ import {
   colorMeta, FOLDER_COLORS,
 } from '../../utils/memoFolders'
 import { appConfirm } from '../ui/AppDialog'   // 브라우저 기본 confirm 대신 앱 팝업
+import { PreviewOpenButton } from '../chat/FileOpenLinks'   // [NEW 2026-12-05] 첨부 '열기' — 화면 안 미리보기
 
 // [FIX 시간포맷] 방금/분전/시간전 사용 안함 → 항상 yyyy.MM.dd HH:mm 전체 표시
 function fmtSmart(dt) {
@@ -368,6 +369,10 @@ function MemoPopup({ memo, onClose, onSaved, onDeleted, onFoldersChanged }) {
                 background:'var(--bg-page)', fontSize:12 }}>
                 <FileText size={11} color="var(--text-3)"/>
                 <span style={{ flex:1, color:'var(--text-2)' }}>{a.fileName||a.name}</span>
+                {/* [NEW 2026-12-05] 브라우저: 대화방 첨부 '열기' 와 같은 화면 안 미리보기 */}
+                <PreviewOpenButton name={a.fileName||a.name} url={a.fileUrl||a.url} size={a.fileSize}
+                  style={{ background:'none', border:'none', padding:0, cursor:'pointer', fontSize:11.5,
+                    color:'var(--accent)', textDecoration:'underline', textUnderlineOffset:2, fontFamily:'inherit' }} />
                 <a href={a.fileUrl||a.url} download style={{ color:'var(--accent)' }}><Download size={12}/></a>
                 <button onClick={async () => {
                   // [FIX] DB에 저장된 첨부파일이면 API로 삭제

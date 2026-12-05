@@ -65,6 +65,27 @@ function BrowserLinks({ msg, href, action }) {
   )
 }
 
+/** 메시지가 아닌 첨부(쪽지 · 메모 · 통합검색 결과)의 '열기'  [NEW 2026-12-05]
+ *  브라우저: 말풍선 '열기' 와 같은 규칙(browserOpenAction) — 화면 안 미리보기 / 새 탭 / Office.
+ *  데스크톱 앱 · 열 수 없는 형식: 아무것도 그리지 않는다(기존 다운로드 그대로 — 앱 다운로드는 메시지 ID 가 있어야 함).
+ *  children 을 주면 그것을 단추 안에, 없으면 '열기' 글자. */
+export function PreviewOpenButton({ name, url, size, style, title, children }) {
+  const [open, setOpen] = useState(false)
+  const close = useCallback(() => setOpen(false), [])
+  const action = url ? browserOpenAction(name, url) : null
+  if (!action) return null
+  return (
+    <>
+      <button type="button" style={style || linkStyle}
+        onClick={stop(() => (action.kind === 'preview' ? setOpen(true) : runBrowserOpen(action)))}
+        title={title || (action.kind === 'preview' ? '화면 안에서 미리 봅니다' : '새 탭에서 엽니다')}>
+        {children || '열기'}
+      </button>
+      {open && <FilePreviewModal url={action.url} name={name} size={size} onClose={close} />}
+    </>
+  )
+}
+
 export default function FileOpenLinks({ msg, href }) {
   if (!msg?.id || !href || msg.isDeleted) return null
   if (isDesktopFiles()) {

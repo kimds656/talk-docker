@@ -13,6 +13,7 @@
 
 import { useSyncExternalStore } from 'react'
 import { previewKind } from '../components/chat/FilePreviewModal'
+import { OFFICE_SCHEME } from './officePreview'
 
 const extOf = (name) => (String(name || '').split('.').pop() || '').toLowerCase()
 
@@ -24,11 +25,6 @@ const BLOCKED_EXT = new Set([
 ])
 // 브라우저 새 탭 보기 — svg/html 은 같은 출처에서 스크립트가 실행될 수 있어 제외
 const VIEW_EXT = new Set(['pdf', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'txt', 'mp4', 'webm', 'mp3', 'wav', 'm4a'])
-const OFFICE_SCHEME = {
-  xls: 'ms-excel', xlsx: 'ms-excel', xlsm: 'ms-excel', xlsb: 'ms-excel', csv: 'ms-excel',
-  doc: 'ms-word', docx: 'ms-word', rtf: 'ms-word',
-  ppt: 'ms-powerpoint', pptx: 'ms-powerpoint', pps: 'ms-powerpoint', ppsx: 'ms-powerpoint',
-}
 
 const bridge = () => (typeof window !== 'undefined' ? window.talkDesktop : null)
 export const isDesktopFiles = () => typeof bridge()?.downloadFile === 'function'
